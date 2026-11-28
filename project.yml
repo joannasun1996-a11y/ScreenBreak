@@ -29,6 +29,7 @@ targets:
     dependencies:
       - target: ScreenPreciseCore
     info:
+      path: ScreenPrecise-Info.plist
       properties:
         CFBundleDisplayName: ScreenPrecise
         NSCameraUsageDescription: "ScreenPrecise estimates attention from face direction while you are in a focus session. Camera frames are processed on this device and are not saved or uploaded."
