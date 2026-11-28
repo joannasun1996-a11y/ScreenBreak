@@ -100,7 +100,7 @@ public struct SessionEngine: Codable {
     public mutating func start() { phase = SessionPhase.focusing }
     public mutating func stop() { phase = .stopped }
     public mutating func reset() {
-        focusSeconds = 0; restSeconds = 0; strikes = 0; breakExtension = 0
+        focusSeconds = 0; restSeconds = 0; breaksCompleted = 0; strikes = 0; breakExtension = 0
         lookRun = 0; awayRun = 0; settleRemaining = 0; lookSincePenalty = 0
         glanceCounted = false; prolongedLookHandled = false; phase = .focusing
     }
@@ -144,7 +144,7 @@ public struct SessionEngine: Codable {
             breaksCompleted += 1
             return .breakTime
         }
-        return .away
+        return .breakTime
     }
 }
 public enum DurationText {
