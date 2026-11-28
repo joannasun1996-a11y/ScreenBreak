@@ -86,7 +86,7 @@ import ServiceManagement
         UserDefaults.standard.removeObject(forKey: "sessionCheckpoint")
     }
     func reset() {
-        session.reset(); phase = session.phase; focusSeconds = 0; breakSeconds = 0
+        session.reset(); phase = session.phase; focusSeconds = 0; breakSeconds = 0; breaksCompleted = session.breaksCompleted
         lastTick = .now; persistReport(); saveSessionCheckpoint()
     }
     func setCameraEnabled(_ enabled: Bool) {
