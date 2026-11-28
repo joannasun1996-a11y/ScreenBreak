@@ -19,6 +19,9 @@ targets:
   ScreenPrecise:
     type: application
     supportedDestinations: [iOS, macOS]
+    scheme:
+      testTargets:
+        - ScreenPreciseCoreTests
     sources:
       - path: Sources/ScreenPrecise
         excludes: [SessionCore.swift]
