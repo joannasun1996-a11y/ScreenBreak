@@ -1,0 +1,29 @@
+name: Build Apple apps
+on:
+  push:
+    branches: [feature/screenprecise-apple]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test-and-build:
+    runs-on: macos-15
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up XcodeGen
+        run: brew install xcodegen
+      - name: Run shared session tests
+        run: swift test
+      - name: Generate Xcode project
+        run: xcodegen generate
+      - name: Run macOS unit tests
+        run: xcodebuild test -project ScreenPrecise.xcodeproj -scheme ScreenPrecise -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO
+      - name: Build macOS app
+        run: xcodebuild -project ScreenPrecise.xcodeproj -scheme ScreenPrecise -destination 'generic/platform=macOS' CODE_SIGNING_ALLOWED=NO build
+      - name: Build iOS app
+        run: xcodebuild -project ScreenPrecise.xcodeproj -scheme ScreenPrecise -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
+      - name: Build iOS simulator app
+        run: xcodebuild -project ScreenPrecise.xcodeproj -scheme ScreenPrecise -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
