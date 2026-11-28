@@ -28,7 +28,7 @@ import ServiceManagement
     private var timer: Timer?
     private var transactionTask: Task<Void, Never>?
     private var session = SessionEngine()
-    private var report = DailyReport(day: Self.dayKey(.now))
+    private var report: DailyReport
     private var currentSegment: ActivityKind?
     private var currentSegmentStart = Date.now
     private var currentSegmentDuration: TimeInterval = 0
@@ -40,6 +40,7 @@ import ServiceManagement
         breakMinutes = defaults.object(forKey: "breakMinutes") as? Int ?? 10
         cameraEnabled = defaults.object(forKey: "cameraEnabled") as? Bool ?? true
         reports = Self.loadReports()
+        report = DailyReport(day: Self.dayKey(.now))
         session = SessionEngine(focusLimit: TimeInterval(focusMinutes * 60), breakDuration: TimeInterval(breakMinutes * 60))
         #if os(macOS)
         launchAtLogin = SMAppService.mainApp.status == .enabled
