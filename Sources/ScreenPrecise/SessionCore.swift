@@ -33,10 +33,53 @@ public struct DailyReport: Codable, Identifiable, Equatable {
         segments.filter { $0.kind == kind }.reduce(0) { $0 + $1.duration }
     }
 }
-public enum SessionPhase: Equatable { case stopped, focusing, breakRequired, resting }
 
-/// Platform-neutral session state so timer and break accounting can be unit tested.
-public struct SessionEngine {
+/// Accumulates persisted reports and splits intervals at local midnight.
+public struct DailyReportLedger {
+    public private(set) var reports: [DailyReport]
+    private let calendar: Calendar
+    private let historyLimit: Int
+    public init(reports: [DailyReport] = [], calendar: Calendar = .current, historyLimit: Int = 90) {
+        self.reports = reports; self.calendar = calendar; self.historyLimit = max(1, historyLimit); normalize()
+    }
+    public mutating func record(_ kind: ActivityKind, from start: Date, to end: Date) {
+        guard end > start else { return }
+        var cursor = start
+        while cursor < end {
+            guard let interval = calendar.dateInterval(of: .day, for: cursor) else { break }
+            let sliceEnd = min(end, interval.end)
+            let key = Self.dayKey(cursor, calendar: calendar)
+            if let index = reports.firstIndex(where: { $0.day == key }) {
+                var report = reports[index]
+                if let last = report.segments.last, last.kind == kind,
+                   abs(last.startedAt.addingTimeInterval(last.duration).timeIntervalSince(cursor)) < 0.001 {
+                    report.segments[report.segments.count - 1].duration += sliceEnd.timeIntervalSince(cursor)
+                } else {
+                    report.segments.append(ActivitySegment(kind: kind, startedAt: cursor, duration: sliceEnd.timeIntervalSince(cursor)))
+                }
+                reports[index] = report
+            } else {
+                reports.append(DailyReport(day: key, segments: [ActivitySegment(kind: kind, startedAt: cursor, duration: sliceEnd.timeIntervalSince(cursor))]))
+            }
+            cursor = sliceEnd
+        }
+        normalize()
+    }
+    public mutating func recordCompletedBreak(at date: Date) {
+        let key = Self.dayKey(date, calendar: calendar)
+        if let index = reports.firstIndex(where: { $0.day == key }) { reports[index].breaksCompleted += 1 }
+        else { reports.append(DailyReport(day: key, breaksCompleted: 1)) }
+        normalize()
+    }
+    private mutating func normalize() { reports = Array(reports.sorted { $0.day > $1.day }.prefix(historyLimit)) }
+    private static func dayKey(_ date: Date, calendar: Calendar) -> String {
+        let parts = calendar.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
+    }
+}
+
+public enum SessionPhase: String, Codable, Equatable { case stopped, focusing, breakRequired, resting }
+public struct SessionEngine: Codable {
     public private(set) var phase: SessionPhase = .stopped
     public private(set) var focusSeconds: TimeInterval = 0
     public private(set) var restSeconds: TimeInterval = 0
@@ -59,11 +102,11 @@ public struct SessionEngine {
     public mutating func reset() {
         focusSeconds = 0; restSeconds = 0; strikes = 0; breakExtension = 0
         lookRun = 0; awayRun = 0; settleRemaining = 0; lookSincePenalty = 0
-        glanceCounted = false; prolongedLookHandled = false; phase = SessionPhase.focusing
+        glanceCounted = false; prolongedLookHandled = false; phase = .focusing
     }
-    /// `looking == nil` means the camera could not reliably classify this interval.
-    /// Unknown camera time never counts as focus or as a break.
+    /// Unknown camera time never counts as focus or break time.
     @discardableResult public mutating func tick(seconds raw: TimeInterval = 1, looking: Bool?) -> ActivityKind {
+        guard raw.isFinite else { return .untracked }
         let seconds = min(max(0, raw), 10)
         guard phase != .stopped else { return .untracked }
         guard let looking else { return .untracked }
@@ -97,7 +140,7 @@ public struct SessionEngine {
         if settleRemaining > 0 { settleRemaining = max(0, settleRemaining - seconds); return .away }
         awayRun += seconds; restSeconds += seconds
         if restSeconds >= breakDuration + breakExtension {
-            phase = SessionPhase.focusing; focusSeconds = 0; restSeconds = 0; breakExtension = 0
+            phase = .focusing; focusSeconds = 0; restSeconds = 0; breakExtension = 0
             breaksCompleted += 1
             return .breakTime
         }
