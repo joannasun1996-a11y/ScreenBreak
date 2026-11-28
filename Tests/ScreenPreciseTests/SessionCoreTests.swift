@@ -9,7 +9,7 @@ final class SessionCoreTests: XCTestCase {
         XCTAssertEqual(session.tick(looking: true), .screen)
         XCTAssertEqual(session.tick(looking: true), .screen)
         XCTAssertEqual(session.phase, .breakRequired)
-        XCTAssertEqual(session.tick(looking: false), .away)
+        XCTAssertEqual(session.tick(looking: false), .breakTime)
         XCTAssertEqual(session.tick(looking: false), .breakTime)
         XCTAssertEqual(session.phase, .focusing)
         XCTAssertEqual(session.breaksCompleted, 1)
@@ -20,7 +20,7 @@ final class SessionCoreTests: XCTestCase {
         session.start()
         _ = session.tick(looking: true)
         XCTAssertEqual(session.phase, .breakRequired)
-        XCTAssertEqual(session.tick(looking: false), .away)
+        XCTAssertEqual(session.tick(looking: false), .breakTime)
         XCTAssertEqual(session.restSeconds, 1)
         XCTAssertEqual(session.tick(looking: true), .screen)
         XCTAssertEqual(session.restSeconds, 1)
@@ -28,7 +28,7 @@ final class SessionCoreTests: XCTestCase {
         XCTAssertEqual(session.tick(looking: false), .away) // gaze settling interval
         for _ in 0..<9 { _ = session.tick(looking: false) }
         XCTAssertEqual(session.restSeconds, 1)
-        XCTAssertEqual(session.tick(looking: false), .away)
+        XCTAssertEqual(session.tick(looking: false), .breakTime)
         XCTAssertEqual(session.restSeconds, 2)
         XCTAssertEqual(session.breaksCompleted, 0)
     }
@@ -88,6 +88,17 @@ final class SessionCoreTests: XCTestCase {
         let date = calendar.date(from: DateComponents(year: 2025, month: 2, day: 4, hour: 12))!
         ledger.recordCompletedBreak(at: date)
         XCTAssertEqual(ledger.reports.map(\.day), ["2025-02-04", "2025-02-03"])
+    }
+
+    func testResetClearsSessionBreakCounter() {
+        var session = SessionEngine(focusLimit: 1, breakDuration: 1)
+        session.start()
+        _ = session.tick(looking: true)
+        _ = session.tick(looking: false)
+        XCTAssertEqual(session.breaksCompleted, 1)
+        session.reset()
+        XCTAssertEqual(session.breaksCompleted, 0)
+        XCTAssertEqual(session.phase, .focusing)
     }
 
     func testDurationFormatting() {
