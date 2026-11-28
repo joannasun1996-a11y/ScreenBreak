@@ -24,7 +24,9 @@ targets:
         - ScreenPreciseCoreTests
     sources:
       - path: Sources/ScreenPrecise
-        excludes: [SessionCore.swift]
+        excludes: [SessionCore.swift, PrivacyInfo.xcprivacy]
+    resources:
+      - path: Sources/ScreenPrecise/PrivacyInfo.xcprivacy
     dependencies:
       - target: ScreenPreciseCore
     settings:
