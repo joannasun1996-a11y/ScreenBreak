@@ -11,7 +11,9 @@ import ServiceManagement
     var body: some Scene {
         WindowGroup {
             MainView(model: model)
+                #if os(macOS)
                 .frame(minWidth: 360, minHeight: 600)
+                #endif
                 .onChange(of: scenePhase) { _, value in model.handleScene(value) }
         }
         #if os(macOS)
@@ -22,8 +24,10 @@ import ServiceManagement
 
 struct MainView: View {
     @ObservedObject var model: ScreenPreciseModel
+    @Environment(\.openURL) private var openURL
     @State private var selectedTab = 0
     @State private var showingSettings = false
+    @State private var showingResetConfirmation = false
     var body: some View {
         NavigationStack {
             VStack(spacing: 18) {
@@ -39,7 +43,14 @@ struct MainView: View {
                 Picker("ScreenPrecise", selection: $selectedTab) {
                     Text("Timer").tag(0); Text("Reports").tag(1)
                 }.pickerStyle(.segmented)
-                if selectedTab == 0 { timerContent } else { ReportsView(model: model) }
+                if selectedTab == 0 { ScrollView { timerContent } } else { ReportsView(model: model) }
+                if let notice = model.backgroundResumeNotice {
+                    HStack(alignment: .top, spacing: 8) {
+                        Label(notice, systemImage: "pause.circle.fill").font(.caption).foregroundStyle(.secondary)
+                        Button("Dismiss") { model.backgroundResumeNotice = nil }.font(.caption)
+                            .accessibilityLabel("Dismiss background session notice")
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                }
                 Spacer(minLength: 0)
                 HStack(spacing: 8) {
                     Circle().fill(model.camera.freshLooking() == nil ? .gray : model.camera.freshLooking() == true ? .green : .orange)
@@ -50,10 +61,27 @@ struct MainView: View {
                     .font(.caption2).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding()
-            .sheet(isPresented: $showingSettings) { SettingsView(model: model).frame(minWidth: 340, minHeight: 430) }
+            .sheet(isPresented: $showingSettings) {
+                SettingsView(model: model)
+                    #if os(macOS)
+                    .frame(minWidth: 340, minHeight: 430)
+                    #endif
+            }
+            #if os(iOS)
+            .manageSubscriptionsSheet(isPresented: $model.showingManageSubscriptions)
+            #endif
+            .onChange(of: model.showingManageSubscriptions) { wasShowing, isShowing in
+                if wasShowing && !isShowing { Task { await model.refreshStoreStatus() } }
+            }
             .alert("ScreenPrecise", isPresented: Binding(get: { model.message != nil }, set: { if !$0 { model.message = nil } })) {
                 Button("OK") { model.message = nil }
             } message: { Text(model.message ?? "") }
+            .confirmationDialog("Reset this session?", isPresented: $showingResetConfirmation, titleVisibility: .visible) {
+                Button("Reset session data", role: .destructive) { model.reset() }
+                Button("Cancel", role: .cancel) { }
+            } message: {
+                Text("This clears the current session timers and completed-break count. Your saved daily reports will remain.")
+            }
         }
     }
 
@@ -84,7 +112,7 @@ struct MainView: View {
                     model.isRunning ? model.stop() : model.start()
                 }.buttonStyle(.borderedProminent).controlSize(.large)
                 if model.isRunning {
-                    Button("Reset", role: .destructive) { model.reset() }.buttonStyle(.bordered).controlSize(.large)
+                    Button("Reset", role: .destructive) { showingResetConfirmation = true }.buttonStyle(.bordered).controlSize(.large)
                 }
             }
             HStack(spacing: 10) {
@@ -97,7 +125,7 @@ struct MainView: View {
                     get: { model.cameraEnabled }, set: { model.setCameraEnabled($0) }))
                     .font(.subheadline)
                 #if os(iOS)
-                Text("iPhone pauses camera tracking in the background. Timer activity during suspension is shown as not tracked.")
+                Text("On iPhone, both the timer and camera pause while ScreenPrecise is suspended. The elapsed background interval is recorded as not tracked when you return.")
                     .font(.caption).foregroundStyle(.secondary)
                 #else
                 Text("On Mac, tracking can continue while the app is in the background if camera access remains available.")
@@ -105,6 +133,10 @@ struct MainView: View {
                 #endif
             }.padding().frame(maxWidth: .infinity, alignment: .leading)
                 .background(.quaternary.opacity(0.25), in: RoundedRectangle(cornerRadius: 16))
+            if model.cameraEnabled && (model.cameraState.localizedCaseInsensitiveContains("unavailable") || model.cameraState.localizedCaseInsensitiveContains("permission") || model.cameraState.localizedCaseInsensitiveContains("declined")) {
+                Label(model.cameraState, systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption).foregroundStyle(.orange).frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
     }
     private var phaseTitle: String {
@@ -114,6 +146,13 @@ struct MainView: View {
         case .breakRequired: "Break due · look away"
         case .resting: "Taking a break"
         }
+    }
+    private func manageSubscription() {
+        #if os(iOS)
+        model.showingManageSubscriptions = true
+        #else
+        if let url = URL(string: "https://apps.apple.com/account/subscriptions") { openURL(url) }
+        #endif
     }
     private func metric(_ title: String, _ value: String, icon: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -126,6 +165,7 @@ struct MainView: View {
 
 struct ReportsView: View {
     @ObservedObject var model: ScreenPreciseModel
+    @Environment(\.openURL) private var openURL
     private var visibleReports: [DailyReport] { model.isPro ? model.reports : Array(model.reports.prefix(7)) }
     var body: some View {
         ScrollView {
@@ -153,9 +193,17 @@ struct ReportsView: View {
                 if !model.isPro {
                     VStack(alignment: .leading, spacing: 8) {
                         Label("Unlock up to 90 days of reports", systemImage: "sparkles").font(.headline)
-                        Text("ScreenPrecise Pro is a one-time purchase. Your reports remain stored locally.").font(.subheadline).foregroundStyle(.secondary)
-                        Button("Unlock Pro · \(model.product?.displayPrice ?? "one-time purchase")") { Task { await model.purchasePro() } }
-                            .buttonStyle(.borderedProminent).disabled(model.product == nil || model.isLoadingPurchase)
+                        Text("Pro unlocks up to 90 days of report history. Your reports remain stored locally.").font(.subheadline).foregroundStyle(.secondary)
+                        if let terms = model.purchaseTerms { Text(terms).font(.caption).foregroundStyle(.secondary) }
+                        else if let unavailable = model.purchaseUnavailableMessage { Text(unavailable).font(.caption).foregroundStyle(.secondary) }
+                        else if model.isLoadingProduct { ProgressView("Loading subscription…").font(.caption) }
+                        if !model.isPro {
+                            Button(model.purchaseButtonTitle) { Task { await model.purchasePro() } }
+                                .buttonStyle(.borderedProminent).disabled(model.product == nil || model.isLoadingPurchase)
+                        }
+                        Button("Restore Purchases") { Task { await model.restorePurchases() } }
+                            .buttonStyle(.bordered).disabled(model.isLoadingPurchase)
+                        Button("Manage Subscription", action: manageSubscription).buttonStyle(.bordered)
                     }.padding().frame(maxWidth: .infinity, alignment: .leading).background(.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 16))
                 }
             }.padding(.vertical, 4)
@@ -164,6 +212,13 @@ struct ReportsView: View {
     private func reportTotal(_ label: String, _ seconds: TimeInterval, color: Color) -> some View {
         HStack(spacing: 4) { Circle().fill(color).frame(width: 7, height: 7); Text("\(label): \(DurationText.string(seconds))") }
             .font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+    }
+    private func manageSubscription() {
+        #if os(iOS)
+        model.showingManageSubscriptions = true
+        #else
+        if let url = URL(string: "https://apps.apple.com/account/subscriptions") { openURL(url) }
+        #endif
     }
 }
 
@@ -188,6 +243,7 @@ struct ActivityBar: View {
 struct SettingsView: View {
     @ObservedObject var model: ScreenPreciseModel
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
     var body: some View {
         NavigationStack {
             Form {
@@ -213,18 +269,29 @@ struct SettingsView: View {
                     #endif
                 }
                 Section("ScreenPrecise Pro") {
-                    Label(model.isPro ? "Pro is unlocked" : "One-time purchase", systemImage: model.isPro ? "checkmark.seal.fill" : "sparkles")
+                    Label(model.isPro ? "Pro is active" : "Annual subscription", systemImage: model.isPro ? "checkmark.seal.fill" : "sparkles")
+                    if let terms = model.purchaseTerms { Text(terms).font(.subheadline) }
+                    if let status = model.subscriptionStatusMessage { Text(status).font(.subheadline).foregroundStyle(.secondary) }
+                    if let unavailable = model.purchaseUnavailableMessage { Text(unavailable).font(.subheadline).foregroundStyle(.secondary) }
                     if !model.isPro {
-                        Button("Unlock Pro · \(model.product?.displayPrice ?? "")") { Task { await model.purchasePro() } }
+                        Button(model.purchaseButtonTitle) { Task { await model.purchasePro() } }
                             .disabled(model.product == nil || model.isLoadingPurchase)
                     }
                     Button("Restore purchases") { Task { await model.restorePurchases() } }
-                    Text("Product: \(ScreenPreciseModel.productID). Purchase availability depends on the matching App Store Connect product and storefront configuration.")
+                    Button("Manage Subscription", action: manageSubscription)
+                    Text("Annual plan product: \(ScreenPreciseModel.productID). Any existing one-time purchase under \(ScreenPreciseModel.legacyProductID) remains grandfathered.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
             .navigationTitle("Settings")
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
+    }
+    private func manageSubscription() {
+        #if os(iOS)
+        model.showingManageSubscriptions = true
+        #else
+        if let url = URL(string: "https://apps.apple.com/account/subscriptions") { openURL(url) }
+        #endif
     }
 }

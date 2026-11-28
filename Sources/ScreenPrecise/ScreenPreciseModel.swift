@@ -8,7 +8,8 @@ import ServiceManagement
 #endif
 
 @MainActor final class ScreenPreciseModel: ObservableObject {
-    static let productID = "com.screenprecise.app.pro"
+    static let legacyProductID = ProEntitlementPolicy.legacyProductID
+    static let productID = ProEntitlementPolicy.annualProductID
     @Published var focusMinutes: Int { didSet { UserDefaults.standard.set(focusMinutes, forKey: "focusMinutes") } }
     @Published var breakMinutes: Int { didSet { UserDefaults.standard.set(breakMinutes, forKey: "breakMinutes") } }
     @Published var reports: [DailyReport] = []
@@ -16,9 +17,15 @@ import ServiceManagement
     @Published var focusSeconds: TimeInterval = 0
     @Published var breakSeconds: TimeInterval = 0
     @Published var breaksCompleted = 0
+    @Published var backgroundResumeNotice: String?
     @Published var cameraEnabled: Bool { didSet { UserDefaults.standard.set(cameraEnabled, forKey: "cameraEnabled") } }
     @Published var isPro = false
     @Published var product: Product?
+    @Published var isEligibleForTrial = false
+    @Published var isLoadingProduct = true
+    @Published var purchaseUnavailableMessage: String?
+    @Published var subscriptionStatusMessage: String?
+    @Published var showingManageSubscriptions = false
     @Published var message: String?
     @Published var isLoadingPurchase = false
     #if os(macOS)
@@ -63,6 +70,36 @@ import ServiceManagement
     var requiredBreak: TimeInterval { TimeInterval(breakMinutes * 60) + session.breakExtension }
     var cameraState: String { camera.status }
     var isRunning: Bool { phase != .stopped }
+    var purchaseTerms: String? {
+        guard let product, let subscription = product.subscription else { return nil }
+        let price = product.displayPrice
+        let period = Self.periodText(subscription.subscriptionPeriod)
+        let renewal = "Automatically renews every \(period) at \(price) unless canceled. Cancel at least 24 hours before renewal in Apple Account → Subscriptions."
+        if isEligibleForTrial, let offer = subscription.introductoryOffer {
+            return "\(Self.periodText(offer.period)) free, then \(price) every \(period). Your Apple Account is charged when the trial ends. \(renewal)"
+        }
+        return "\(price) every \(period). No free trial is available for this Apple Account. \(renewal)"
+    }
+    var purchaseButtonTitle: String {
+        guard let product, let subscription = product.subscription else { return "Subscribe" }
+        let priceAndPeriod = "\(product.displayPrice)/\(Self.periodText(subscription.subscriptionPeriod))"
+        if isEligibleForTrial, let offer = subscription.introductoryOffer {
+            return "\(Self.periodText(offer.period)) free, then \(priceAndPeriod)"
+        }
+        return "Subscribe · \(priceAndPeriod)"
+    }
+
+    private static func periodText(_ period: Product.SubscriptionPeriod) -> String {
+        let unit: String
+        switch period.unit {
+        case .day: unit = period.value == 1 ? "day" : "days"
+        case .week: unit = period.value == 1 ? "week" : "weeks"
+        case .month: unit = period.value == 1 ? "month" : "months"
+        case .year: unit = period.value == 1 ? "year" : "years"
+        @unknown default: unit = "billing period"
+        }
+        return "\(period.value) \(unit)"
+    }
 
     func start() {
         guard phase == .stopped else { return }
@@ -95,11 +132,18 @@ import ServiceManagement
         else { camera.stop() }
     }
     func handleScene(_ state: ScenePhase) {
+        if state == .active {
+            Task {
+                await refreshEntitlement()
+                if product == nil { await loadProduct() }
+            }
+        }
         #if os(iOS)
         if state != .active {
             camera.stop()
-            if isRunning { persistReport(); saveSessionCheckpoint() }
+            if isRunning { backgroundResumeNotice = "Session paused in the background; that interval is recorded as not tracked."; persistReport(); saveSessionCheckpoint() }
         } else if isRunning {
+            if backgroundResumeNotice != nil { backgroundResumeNotice = "Session resumed. The time while ScreenPrecise was in the background is not tracked." }
             lastTick = UserDefaults.standard.object(forKey: "sessionCheckpoint") as? Date ?? lastTick
             if cameraEnabled { Task { await camera.start() } }
             tick()
@@ -150,39 +194,111 @@ import ServiceManagement
     }
 
     func loadProduct() async {
-        do { product = try await Product.products(for: [Self.productID]).first }
-        catch { message = "The Pro purchase is unavailable right now." }
+        isLoadingProduct = true
+        defer { isLoadingProduct = false }
+        do {
+            let found = try await Product.products(for: [Self.productID]).first { $0.type == .autoRenewable }
+            product = found
+            guard let found, let subscription = found.subscription else {
+                isEligibleForTrial = false
+                purchaseUnavailableMessage = "ScreenPrecise Pro is not available in the App Store right now. Free features remain available."
+                subscriptionStatusMessage = nil
+                return
+            }
+            let offer = subscription.introductoryOffer
+            let accountIsEligible = await subscription.isEligibleForIntroOffer
+            isEligibleForTrial = IntroductoryOfferPolicy.shouldAdvertiseFreeTrial(
+                accountEligible: accountIsEligible,
+                hasFreeTrialOffer: offer?.paymentMode == .freeTrial
+            )
+            purchaseUnavailableMessage = nil
+            await refreshSubscriptionStatus()
+        } catch {
+            product = nil
+            isEligibleForTrial = false
+            purchaseUnavailableMessage = "Could not load ScreenPrecise Pro from the App Store. Check your connection and try again. Free features remain available."
+            subscriptionStatusMessage = nil
+        }
     }
     func purchasePro() async {
-        guard let product else { message = "The Pro product is not available yet. Configure it in App Store Connect."; return }
+        guard let product, product.subscription != nil else {
+            message = purchaseUnavailableMessage ?? "ScreenPrecise Pro is not available right now. Free features remain available."; return
+        }
         isLoadingPurchase = true; defer { isLoadingPurchase = false }
         do {
             switch try await product.purchase() {
             case .success(let result):
-                guard case .verified(let transaction) = result else { message = "Apple could not verify this purchase."; return }
-                await transaction.finish(); await refreshEntitlement(); message = isPro ? "ScreenPrecise Pro is unlocked." : nil
-            case .pending: message = "Purchase approval is pending."
+                guard case .verified(let transaction) = result else { message = "Apple could not verify this purchase. Pro access was not granted."; return }
+                await refreshEntitlement()
+                await transaction.finish()
+                message = isPro ? "ScreenPrecise Pro is active." : "Apple confirmed the transaction, but Pro access is not active. Contact Apple Support if this continues."
+            case .pending: message = "Purchase approval is pending. Pro will unlock after Apple approves it."
             case .userCancelled: break
             @unknown default: message = "The purchase could not be completed."
             }
         } catch { message = "Purchase failed: \(error.localizedDescription)" }
     }
     func restorePurchases() async {
-        do { try await AppStore.sync(); await refreshEntitlement(); message = isPro ? "Purchases restored." : "No Pro purchase was found for this Apple Account." }
+        do { try await AppStore.sync(); await refreshEntitlement(); message = isPro ? "ScreenPrecise Pro access is restored." : "No active ScreenPrecise Pro purchase was found for this Apple Account." }
         catch { message = "Could not restore purchases: \(error.localizedDescription)" }
     }
+    func refreshStoreStatus() async { await refreshEntitlement() }
     private func refreshEntitlement() async {
-        var entitled = false
+        var records: [ProEntitlementRecord] = []
         for await result in Transaction.currentEntitlements {
-            if case .verified(let transaction) = result, transaction.productID == Self.productID,
-               transaction.revocationDate == nil { entitled = true }
+            switch result {
+            case .verified(let transaction):
+                guard transaction.productID == Self.productID || transaction.productID == Self.legacyProductID else { continue }
+                records.append(ProEntitlementRecord(productID: transaction.productID, isVerified: true,
+                                                    expirationDate: transaction.expirationDate,
+                                                    revocationDate: transaction.revocationDate))
+            case .unverified(let transaction, _):
+                guard transaction.productID == Self.productID || transaction.productID == Self.legacyProductID else { continue }
+                records.append(ProEntitlementRecord(productID: transaction.productID, isVerified: false,
+                                                    expirationDate: transaction.expirationDate,
+                                                    revocationDate: transaction.revocationDate))
+            }
         }
-        isPro = entitled
+        isPro = ProEntitlementPolicy.grantsAccess(records)
+        await refreshSubscriptionStatus()
+    }
+    private func refreshSubscriptionStatus() async {
+        guard let subscription = product?.subscription else { subscriptionStatusMessage = nil; return }
+        do {
+            let statuses = try await subscription.status
+            for status in statuses {
+                guard case .verified(let renewalInfo) = status.renewalInfo else { continue }
+                switch status.state {
+                case .subscribed:
+                    subscriptionStatusMessage = renewalInfo.willAutoRenew
+                        ? "Your annual subscription is active and renews automatically."
+                        : "Your subscription is active through its paid period. Renewal is canceled; Pro stays active until it expires."
+                case .inGracePeriod:
+                    subscriptionStatusMessage = "There is a billing issue. Pro remains active during Apple's billing grace period; update your payment method in Subscriptions."
+                case .inBillingRetryPeriod:
+                    subscriptionStatusMessage = "Apple could not renew your subscription. Update your payment method in Subscriptions to keep Pro active."
+                case .expired:
+                    subscriptionStatusMessage = "Your subscription expired. Free features are still available."
+                case .revoked:
+                    subscriptionStatusMessage = "The subscription was refunded or revoked. Pro access is no longer active."
+                default:
+                    subscriptionStatusMessage = "Apple could not determine the subscription status."
+                }
+                return
+            }
+            subscriptionStatusMessage = nil
+        } catch {
+            subscriptionStatusMessage = "Subscription status is temporarily unavailable. Use Manage Subscription to check your plan."
+        }
     }
     private func observeTransactions() async {
         for await result in Transaction.updates {
-            guard case .verified(let transaction) = result else { continue }
-            await transaction.finish(); await refreshEntitlement()
+            guard case .verified(let transaction) = result else {
+                message = "Apple sent a transaction that could not be verified. Pro access was not changed."
+                continue
+            }
+            await refreshEntitlement()
+            await transaction.finish()
         }
     }
     #if os(macOS)

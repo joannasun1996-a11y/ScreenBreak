@@ -22,6 +22,7 @@ targets:
     scheme:
       testTargets:
         - ScreenPreciseCoreTests
+      storeKitConfiguration: Apple/ScreenPrecise.storekit
     sources:
       - path: Sources/ScreenPrecise
         excludes: [SessionCore.swift, PrivacyInfo.xcprivacy]
@@ -29,14 +30,32 @@ targets:
       - path: Sources/ScreenPrecise/PrivacyInfo.xcprivacy
     dependencies:
       - target: ScreenPreciseCore
+    info:
+      properties:
+        CFBundleDisplayName: ScreenPrecise
+        NSCameraUsageDescription: "ScreenPrecise estimates attention from face direction while you are in a focus session. Camera frames are processed on this device and are not saved or uploaded."
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.screenprecise.app
         PRODUCT_NAME: ScreenPrecise
         SWIFT_VERSION: "5.9"
         GENERATE_INFOPLIST_FILE: YES
-        INFOPLIST_KEY_CFBundleDisplayName: ScreenPrecise
-        INFOPLIST_KEY_NSCameraUsageDescription: "ScreenPrecise estimates attention from face direction while you are in a focus session. Camera frames are processed on this device and are not saved or uploaded."
+        MARKETING_VERSION: "1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ASSETCATALOG_COMPILER_APPICON_NAME[sdk=iphone*]: AppIcon-iOS
+        ASSETCATALOG_COMPILER_APPICON_NAME[sdk=macosx*]: AppIcon-macOS
         CODE_SIGN_ENTITLEMENTS[sdk=macosx*]: Apple/ScreenPrecise.entitlements
         ENABLE_APP_SANDBOX[sdk=macosx*]: YES
         ENABLE_HARDENED_RUNTIME[sdk=macosx*]: YES

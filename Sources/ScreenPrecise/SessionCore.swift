@@ -34,6 +34,44 @@ public struct DailyReport: Codable, Identifiable, Equatable {
     }
 }
 
+/// A StoreKit entitlement reduced to values that can be tested without an Apple account.
+public struct ProEntitlementRecord: Equatable {
+    public let productID: String
+    public let isVerified: Bool
+    public let expirationDate: Date?
+    public let revocationDate: Date?
+
+    public init(productID: String, isVerified: Bool, expirationDate: Date? = nil, revocationDate: Date? = nil) {
+        self.productID = productID
+        self.isVerified = isVerified
+        self.expirationDate = expirationDate
+        self.revocationDate = revocationDate
+    }
+}
+
+public enum ProEntitlementPolicy {
+    public static let legacyProductID = "com.screenprecise.app.pro"
+    public static let annualProductID = "com.screenprecise.app.pro.yearly"
+
+    /// Legacy one-time purchases remain permanent. Annual access lasts through its verified expiration,
+    /// even if auto-renewal has been canceled; revoked or unverified transactions never grant access.
+    public static func grantsAccess(_ records: [ProEntitlementRecord], at date: Date = .now) -> Bool {
+        records.contains { record in
+            guard record.isVerified, record.revocationDate == nil else { return false }
+            if record.productID == legacyProductID { return true }
+            guard record.productID == annualProductID, let expiration = record.expirationDate else { return false }
+            return expiration > date
+        }
+    }
+}
+
+public enum IntroductoryOfferPolicy {
+    /// StoreKit still determines purchase eligibility; this gates only the app's claim that a trial is available.
+    public static func shouldAdvertiseFreeTrial(accountEligible: Bool, hasFreeTrialOffer: Bool) -> Bool {
+        accountEligible && hasFreeTrialOffer
+    }
+}
+
 /// Accumulates persisted reports and splits intervals at local midnight.
 public struct DailyReportLedger {
     public private(set) var reports: [DailyReport]

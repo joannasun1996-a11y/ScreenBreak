@@ -105,4 +105,44 @@ final class SessionCoreTests: XCTestCase {
         XCTAssertEqual(DurationText.string(65), "01:05")
         XCTAssertEqual(DurationText.string(3661), "1:01:01")
     }
+
+    func testVerifiedAnnualSubscriptionGrantsAccessUntilExpiration() {
+        let now = Date(timeIntervalSince1970: 1_000)
+        let active = ProEntitlementRecord(productID: ProEntitlementPolicy.annualProductID, isVerified: true,
+                                          expirationDate: now.addingTimeInterval(60))
+        XCTAssertTrue(ProEntitlementPolicy.grantsAccess([active], at: now))
+        XCTAssertFalse(ProEntitlementPolicy.grantsAccess([active], at: now.addingTimeInterval(60)))
+    }
+
+    func testCanceledRenewalDoesNotAffectPaidEntitlementPeriod() {
+        let now = Date(timeIntervalSince1970: 1_000)
+        let stillPaid = ProEntitlementRecord(productID: ProEntitlementPolicy.annualProductID, isVerified: true,
+                                              expirationDate: now.addingTimeInterval(1_000))
+        XCTAssertTrue(ProEntitlementPolicy.grantsAccess([stillPaid], at: now))
+    }
+
+    func testExpiredRevokedAndUnverifiedTransactionsNeverGrantAccess() {
+        let now = Date(timeIntervalSince1970: 1_000)
+        let expired = ProEntitlementRecord(productID: ProEntitlementPolicy.annualProductID, isVerified: true,
+                                           expirationDate: now)
+        let revoked = ProEntitlementRecord(productID: ProEntitlementPolicy.annualProductID, isVerified: true,
+                                           expirationDate: now.addingTimeInterval(1_000), revocationDate: now)
+        let unverified = ProEntitlementRecord(productID: ProEntitlementPolicy.annualProductID, isVerified: false,
+                                              expirationDate: now.addingTimeInterval(1_000))
+        XCTAssertFalse(ProEntitlementPolicy.grantsAccess([expired, revoked, unverified], at: now))
+    }
+
+    func testLegacyOneTimePurchaseIsGrandfatheredUnlessRevoked() {
+        let active = ProEntitlementRecord(productID: ProEntitlementPolicy.legacyProductID, isVerified: true)
+        let revoked = ProEntitlementRecord(productID: ProEntitlementPolicy.legacyProductID, isVerified: true,
+                                           revocationDate: Date())
+        XCTAssertTrue(ProEntitlementPolicy.grantsAccess([active]))
+        XCTAssertFalse(ProEntitlementPolicy.grantsAccess([revoked]))
+    }
+
+    func testFreeTrialIsAdvertisedOnlyForEligibleAccountsWithConfiguredOffer() {
+        XCTAssertTrue(IntroductoryOfferPolicy.shouldAdvertiseFreeTrial(accountEligible: true, hasFreeTrialOffer: true))
+        XCTAssertFalse(IntroductoryOfferPolicy.shouldAdvertiseFreeTrial(accountEligible: false, hasFreeTrialOffer: true))
+        XCTAssertFalse(IntroductoryOfferPolicy.shouldAdvertiseFreeTrial(accountEligible: true, hasFreeTrialOffer: false))
+    }
 }

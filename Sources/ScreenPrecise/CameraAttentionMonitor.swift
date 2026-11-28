@@ -8,7 +8,13 @@ import Foundation
     @Published private(set) var status = "Camera is off"
     @Published private(set) var looking: Bool?
     @Published private(set) var lastFrameAt: Date?
-    private let session = AVCaptureSession()
+    /// AVCaptureSession is started/stopped on `queue`; Xcode 16 otherwise reports actor-isolated
+    /// access from DispatchQueue's Sendable closures. Configuration occurs before the first start.
+    private final class SessionBox: @unchecked Sendable {
+        let value = AVCaptureSession()
+    }
+    private let sessionBox = SessionBox()
+    private var session: AVCaptureSession { sessionBox.value }
     private let queue = DispatchQueue(label: "com.screenprecise.camera")
     private var configured = false
     private var wantsCamera = false
@@ -56,11 +62,11 @@ import Foundation
         do {
             if !configured { try configure() }
             status = "Starting on-device attention check…"
+            let sessionBox = self.sessionBox
             let didStart = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
-                queue.async { [weak self] in
-                    guard let self else { continuation.resume(returning: false); return }
-                    self.session.startRunning()
-                    continuation.resume(returning: self.session.isRunning)
+                queue.async {
+                    sessionBox.value.startRunning()
+                    continuation.resume(returning: sessionBox.value.isRunning)
                 }
             }
             isRunning = didStart
@@ -74,12 +80,14 @@ import Foundation
     func stop() {
         wantsCamera = false
         recoveryTask?.cancel(); recoveryTask = nil
-        queue.async { [weak self] in self?.session.stopRunning() }
+        let sessionBox = self.sessionBox
+        queue.async { sessionBox.value.stopRunning() }
         isRunning = false; looking = nil; lastFrameAt = nil; status = "Camera is off"
     }
 
     private func handleCameraFailure(_ message: String) {
-        queue.async { [weak self] in self?.session.stopRunning() }
+        let sessionBox = self.sessionBox
+        queue.async { sessionBox.value.stopRunning() }
         isRunning = false; looking = nil; lastFrameAt = nil; status = message
         guard wantsCamera else { return }
         recoveryTask?.cancel()
