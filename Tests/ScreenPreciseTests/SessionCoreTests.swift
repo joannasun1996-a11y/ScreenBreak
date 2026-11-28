@@ -58,10 +58,10 @@ final class SessionCoreTests: XCTestCase {
         calendar.timeZone = TimeZone(secondsFromGMT: 0)!
         let firstDayStart = calendar.date(from: DateComponents(year: 2025, month: 2, day: 3))!
         let midnight = calendar.date(byAdding: .day, value: 1, to: firstDayStart)!
-        let existingSegment = ActivitySegment(kind: .screen, startedAt: firstDayStart.addingTimeInterval(60), duration: 60)
+        let existingSegment = ActivitySegment(kind: .screen, startedAt: midnight.addingTimeInterval(-240), duration: 60)
         let existing = DailyReport(day: "2025-02-03", segments: [existingSegment], breaksCompleted: 2)
         var ledger = DailyReportLedger(reports: [existing], calendar: calendar)
-        ledger.record(.screen, from: firstDayStart.addingTimeInterval(120), to: midnight.addingTimeInterval(30))
+        ledger.record(.screen, from: midnight.addingTimeInterval(-120), to: midnight.addingTimeInterval(30))
         XCTAssertEqual(ledger.reports.count, 2)
         let dayOne = try! XCTUnwrap(ledger.reports.first { $0.day == "2025-02-03" })
         let dayTwo = try! XCTUnwrap(ledger.reports.first { $0.day == "2025-02-04" })
