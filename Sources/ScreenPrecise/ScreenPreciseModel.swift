@@ -28,10 +28,7 @@ import ServiceManagement
     private var timer: Timer?
     private var transactionTask: Task<Void, Never>?
     private var session = SessionEngine()
-    private var report: DailyReport
-    private var currentSegment: ActivityKind?
-    private var currentSegmentStart = Date.now
-    private var currentSegmentDuration: TimeInterval = 0
+    private var ledger: DailyReportLedger
     private var lastTick = Date.now
 
     init() {
@@ -39,9 +36,22 @@ import ServiceManagement
         focusMinutes = defaults.object(forKey: "focusMinutes") as? Int ?? 120
         breakMinutes = defaults.object(forKey: "breakMinutes") as? Int ?? 10
         cameraEnabled = defaults.object(forKey: "cameraEnabled") as? Bool ?? true
-        reports = Self.loadReports()
-        report = DailyReport(day: Self.dayKey(.now))
+        ledger = DailyReportLedger(reports: Self.loadReports())
+        reports = ledger.reports
         session = SessionEngine(focusLimit: TimeInterval(focusMinutes * 60), breakDuration: TimeInterval(breakMinutes * 60))
+        if let data = defaults.data(forKey: "activeSession"),
+           let restored = try? JSONDecoder().decode(SessionEngine.self, from: data), restored.phase != .stopped {
+            session = restored
+            let checkpoint = defaults.object(forKey: "sessionCheckpoint") as? Date ?? .now
+            ledger.record(.untracked, from: checkpoint, to: .now)
+            reports = ledger.reports
+            phase = session.phase; focusSeconds = session.focusSeconds; breakSeconds = session.restSeconds
+            breaksCompleted = session.breaksCompleted
+            lastTick = .now
+            scheduleTimer()
+            if cameraEnabled { Task { await camera.start() } }
+            persistReport()
+        }
         #if os(macOS)
         launchAtLogin = SMAppService.mainApp.status == .enabled
         #endif
@@ -59,18 +69,25 @@ import ServiceManagement
         session.focusLimit = TimeInterval(focusMinutes * 60)
         session.breakDuration = TimeInterval(breakMinutes * 60)
         session.start(); phase = session.phase; lastTick = .now
+        scheduleTimer()
+        if cameraEnabled { Task { await camera.start() } }
+        saveSessionCheckpoint()
+    }
+    private func scheduleTimer() {
+        timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.tick() }
         }
-        if cameraEnabled { Task { await camera.start() } }
     }
     func stop() {
         timer?.invalidate(); timer = nil; session.stop(); phase = .stopped
-        camera.stop(); flushSegment(); persistReport()
+        camera.stop(); persistReport()
+        UserDefaults.standard.removeObject(forKey: "activeSession")
+        UserDefaults.standard.removeObject(forKey: "sessionCheckpoint")
     }
     func reset() {
         session.reset(); phase = session.phase; focusSeconds = 0; breakSeconds = 0
-        flushSegment(); persistReport(); lastTick = .now
+        lastTick = .now; persistReport(); saveSessionCheckpoint()
     }
     func setCameraEnabled(_ enabled: Bool) {
         cameraEnabled = enabled
@@ -79,56 +96,57 @@ import ServiceManagement
     }
     func handleScene(_ state: ScenePhase) {
         #if os(iOS)
-        if state != .active { camera.stop() }
-        else if isRunning && cameraEnabled { Task { await camera.start() } }
+        if state != .active {
+            camera.stop()
+            if isRunning { persistReport(); saveSessionCheckpoint() }
+        } else if isRunning {
+            lastTick = UserDefaults.standard.object(forKey: "sessionCheckpoint") as? Date ?? lastTick
+            if cameraEnabled { Task { await camera.start() } }
+            tick()
+        }
         #endif
     }
 
     private func tick() {
         let now = Date.now
-        let elapsed = min(max(now.timeIntervalSince(lastTick), 0), 5)
+        let elapsed = now.timeIntervalSince(lastTick)
+        let start = lastTick
         lastTick = now
         guard isRunning else { return }
+        if elapsed <= 0 { return }
+        if elapsed > 5 {
+            ledger.record(.untracked, from: start, to: now)
+            reports = ledger.reports
+            persistReport(); saveSessionCheckpoint()
+            return
+        }
         let classification = cameraEnabled ? camera.freshLooking(at: now) : nil
         let previousBreakCount = session.breaksCompleted
         let kind = session.tick(seconds: elapsed, looking: classification)
         phase = session.phase; focusSeconds = session.focusSeconds; breakSeconds = session.restSeconds
         breaksCompleted = session.breaksCompleted
-        record(kind, elapsed: elapsed, at: now)
+        ledger.record(kind, from: start, to: now)
         if session.breaksCompleted > previousBreakCount {
+            ledger.recordCompletedBreak(at: now)
             message = "Break complete. Your focus timer has reset."
         }
+        reports = ledger.reports
         if Int(now.timeIntervalSince1970) % 15 == 0 { persistReport() }
-    }
-    private func record(_ kind: ActivityKind, elapsed: TimeInterval, at date: Date) {
-        let key = Self.dayKey(date)
-        if report.day != key { flushSegment(); persistReport(); report = DailyReport(day: key) }
-        if currentSegment != kind { flushSegment(); currentSegment = kind; currentSegmentStart = date.addingTimeInterval(-elapsed) }
-        currentSegmentDuration += elapsed
-    }
-    private func flushSegment() {
-        if let kind = currentSegment, currentSegmentDuration > 0 {
-            report.segments.append(ActivitySegment(kind: kind, startedAt: currentSegmentStart, duration: currentSegmentDuration))
-            currentSegment = nil; currentSegmentDuration = 0
-        }
+        saveSessionCheckpoint()
     }
     private func persistReport() {
-        flushSegment()
-        if report.segments.isEmpty { return }
-        report.breaksCompleted = breaksCompleted
-        if let index = reports.firstIndex(where: { $0.day == report.day }) { reports[index] = report }
-        else { reports.insert(report, at: 0) }
-        reports = Array(reports.sorted { $0.day > $1.day }.prefix(90))
+        reports = ledger.reports
         if let data = try? JSONEncoder().encode(reports) { UserDefaults.standard.set(data, forKey: "dailyReports") }
+    }
+    private func saveSessionCheckpoint() {
+        guard isRunning, let data = try? JSONEncoder().encode(session) else { return }
+        UserDefaults.standard.set(data, forKey: "activeSession")
+        UserDefaults.standard.set(Date.now, forKey: "sessionCheckpoint")
     }
     private static func loadReports() -> [DailyReport] {
         guard let data = UserDefaults.standard.data(forKey: "dailyReports"),
               let result = try? JSONDecoder().decode([DailyReport].self, from: data) else { return [] }
         return result.sorted { $0.day > $1.day }
-    }
-    private static func dayKey(_ date: Date) -> String {
-        let formatter = DateFormatter(); formatter.calendar = Calendar.current; formatter.dateFormat = "yyyy-MM-dd"
-        return formatter.string(from: date)
     }
 
     func loadProduct() async {
