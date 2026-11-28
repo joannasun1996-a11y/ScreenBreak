@@ -25,9 +25,7 @@ targets:
       storeKitConfiguration: Apple/ScreenPrecise.storekit
     sources:
       - path: Sources/ScreenPrecise
-        excludes: [SessionCore.swift, PrivacyInfo.xcprivacy]
-    resources:
-      - path: Sources/ScreenPrecise/PrivacyInfo.xcprivacy
+        excludes: [SessionCore.swift]
     dependencies:
       - target: ScreenPreciseCore
     info:
