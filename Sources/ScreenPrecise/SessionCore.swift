@@ -140,7 +140,7 @@ public struct SessionEngine: Codable {
         if settleRemaining > 0 { settleRemaining = max(0, settleRemaining - seconds); return .away }
         awayRun += seconds; restSeconds += seconds
         if restSeconds >= breakDuration + breakExtension {
-            phase = .focusing; focusSeconds = 0; restSeconds = 0; breakExtension = 0
+            phase = .focusing; focusSeconds = 0; restSeconds = 0; breakExtension = 0; awayRun = 0; strikes = 0; lookSincePenalty = 0; lookRun = 0; settleRemaining = 0; glanceCounted = false; prolongedLookHandled = false
             breaksCompleted += 1
             return .breakTime
         }
