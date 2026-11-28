@@ -3,7 +3,7 @@ import Vision
 import Combine
 import Foundation
 
-@MainActor final class CameraAttentionMonitor: ObservableObject {
+@MainActor final class CameraAttentionMonitor: NSObject, ObservableObject {
     @Published private(set) var isRunning = false
     @Published private(set) var status = "Camera is off"
     @Published private(set) var looking: Bool?
