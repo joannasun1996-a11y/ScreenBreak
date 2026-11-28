@@ -131,7 +131,7 @@ import ServiceManagement
             message = "Break complete. Your focus timer has reset."
         }
         reports = ledger.reports
-        if Int(now.timeIntervalSince1970) % 15 == 0 { persistReport() }
+        persistReport()
         saveSessionCheckpoint()
     }
     private func persistReport() {
