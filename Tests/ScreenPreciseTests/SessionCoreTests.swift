@@ -1,9 +1,5 @@
 import XCTest
-#if SWIFT_PACKAGE
 @testable import ScreenPreciseCore
-#else
-@testable import ScreenPreciseCore
-#endif
 
 final class SessionCoreTests: XCTestCase {
     func testFocusLimitRequiresConfiguredBreak() {
@@ -18,13 +14,82 @@ final class SessionCoreTests: XCTestCase {
         XCTAssertEqual(session.phase, .focusing)
         XCTAssertEqual(session.breaksCompleted, 1)
     }
-    func testUnknownCameraTimeDoesNotAdvanceFocus() {
+
+    func testShortAwayDoesNotCompleteBreakAndLookingInterruptsRest() {
+        var session = SessionEngine(focusLimit: 1, breakDuration: 3)
+        session.start()
+        _ = session.tick(looking: true)
+        XCTAssertEqual(session.phase, .breakRequired)
+        XCTAssertEqual(session.tick(looking: false), .away)
+        XCTAssertEqual(session.restSeconds, 1)
+        XCTAssertEqual(session.tick(looking: true), .screen)
+        XCTAssertEqual(session.restSeconds, 1)
+        XCTAssertEqual(session.phase, .breakRequired)
+        XCTAssertEqual(session.tick(looking: false), .away) // gaze settling interval
+        for _ in 0..<9 { _ = session.tick(looking: false) }
+        XCTAssertEqual(session.restSeconds, 1)
+        XCTAssertEqual(session.tick(looking: false), .away)
+        XCTAssertEqual(session.restSeconds, 2)
+        XCTAssertEqual(session.breaksCompleted, 0)
+    }
+
+    func testUnknownCameraAndInvalidTicksDoNotAdvanceFocus() {
         var session = SessionEngine(focusLimit: 2, breakDuration: 1)
         session.start()
         XCTAssertEqual(session.tick(looking: nil), .untracked)
-        XCTAssertEqual(session.tick(looking: true), .screen)
-        XCTAssertEqual(session.phase, .focusing)
+        XCTAssertEqual(session.tick(seconds: .infinity, looking: true), .untracked)
+        XCTAssertEqual(session.tick(seconds: -1, looking: true), .screen)
+        XCTAssertEqual(session.tick(seconds: 20, looking: true), .screen)
+        XCTAssertEqual(session.focusSeconds, 10)
+        XCTAssertEqual(session.phase, .breakRequired)
     }
+
+    func testCodableSessionCheckpointRoundTrip() throws {
+        var session = SessionEngine(focusLimit: 10, breakDuration: 5)
+        session.start()
+        _ = session.tick(seconds: 4, looking: true)
+        let restored = try JSONDecoder().decode(SessionEngine.self, from: JSONEncoder().encode(session))
+        XCTAssertEqual(restored.phase, .focusing)
+        XCTAssertEqual(restored.focusSeconds, 4)
+    }
+
+    func testReportIntervalSplitsAtMidnightAndMergesExistingDay() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let firstDayStart = calendar.date(from: DateComponents(year: 2025, month: 2, day: 3))!
+        let midnight = calendar.date(byAdding: .day, value: 1, to: firstDayStart)!
+        let existingSegment = ActivitySegment(kind: .screen, startedAt: firstDayStart.addingTimeInterval(60), duration: 60)
+        let existing = DailyReport(day: "2025-02-03", segments: [existingSegment], breaksCompleted: 2)
+        var ledger = DailyReportLedger(reports: [existing], calendar: calendar)
+        ledger.record(.screen, from: firstDayStart.addingTimeInterval(120), to: midnight.addingTimeInterval(30))
+        XCTAssertEqual(ledger.reports.count, 2)
+        let dayOne = try! XCTUnwrap(ledger.reports.first { $0.day == "2025-02-03" })
+        let dayTwo = try! XCTUnwrap(ledger.reports.first { $0.day == "2025-02-04" })
+        XCTAssertEqual(dayOne.total(for: .screen), 180)
+        XCTAssertEqual(dayOne.breaksCompleted, 2)
+        XCTAssertEqual(dayTwo.total(for: .screen), 30)
+        XCTAssertEqual(dayTwo.segments.first?.startedAt, midnight)
+    }
+
+    func testCompletedBreakCountPersistsWithExistingDailyReport() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let date = calendar.date(from: DateComponents(year: 2025, month: 2, day: 3, hour: 12))!
+        let existing = DailyReport(day: "2025-02-03", breaksCompleted: 3)
+        var ledger = DailyReportLedger(reports: [existing], calendar: calendar)
+        ledger.recordCompletedBreak(at: date)
+        XCTAssertEqual(ledger.reports.first?.breaksCompleted, 4)
+    }
+
+    func testReportHistoryIsSortedAndLimited() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        var ledger = DailyReportLedger(reports: [DailyReport(day: "2025-02-01"), DailyReport(day: "2025-02-03")], calendar: calendar, historyLimit: 2)
+        let date = calendar.date(from: DateComponents(year: 2025, month: 2, day: 4, hour: 12))!
+        ledger.recordCompletedBreak(at: date)
+        XCTAssertEqual(ledger.reports.map(\.day), ["2025-02-04", "2025-02-03"])
+    }
+
     func testDurationFormatting() {
         XCTAssertEqual(DurationText.string(65), "01:05")
         XCTAssertEqual(DurationText.string(3661), "1:01:01")
