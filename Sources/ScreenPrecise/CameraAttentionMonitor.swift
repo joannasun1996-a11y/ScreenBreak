@@ -11,9 +11,36 @@ import Foundation
     private let session = AVCaptureSession()
     private let queue = DispatchQueue(label: "com.screenprecise.camera")
     private var configured = false
+    private var wantsCamera = false
+    private var recoveryTask: Task<Void, Never>?
+    private var notificationTokens: [NSObjectProtocol] = []
     private var lastResultAt = Date.distantPast
 
+    override init() {
+        super.init()
+        let center = NotificationCenter.default
+        notificationTokens.append(center.addObserver(forName: AVCaptureSession.runtimeErrorNotification, object: session, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.handleCameraFailure("Camera connection interrupted. Reconnecting…") }
+        })
+        notificationTokens.append(center.addObserver(forName: AVCaptureSession.wasInterruptedNotification, object: session, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                self.isRunning = false; self.looking = nil; self.lastFrameAt = nil
+                self.status = "Camera temporarily unavailable"
+            }
+        })
+        notificationTokens.append(center.addObserver(forName: AVCaptureSession.interruptionEndedNotification, object: session, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.handleCameraFailure("Camera available. Reconnecting…") }
+        })
+    }
+
+    deinit {
+        recoveryTask?.cancel()
+        notificationTokens.forEach(NotificationCenter.default.removeObserver)
+    }
+
     func start() async {
+        wantsCamera = true
         guard !isRunning else { return }
         switch AVCaptureDevice.authorizationStatus(for: .video) {
         case .authorized: break
@@ -28,18 +55,38 @@ import Foundation
         }
         do {
             if !configured { try configure() }
-            status = "Looking for a face locally…"
-            queue.async { [weak self] in self?.session.startRunning() }
-            isRunning = true
+            status = "Starting on-device attention check…"
+            let didStart = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+                queue.async { [weak self] in
+                    guard let self else { continuation.resume(returning: false); return }
+                    self.session.startRunning()
+                    continuation.resume(returning: self.session.isRunning)
+                }
+            }
+            isRunning = didStart
+            if didStart { status = "Waiting for a fresh camera frame…" }
+            else { handleCameraFailure("Camera could not start. Retrying…") }
         } catch {
-            status = "Camera unavailable: \(error.localizedDescription)"; looking = nil
+            status = "Camera unavailable: \(error.localizedDescription)"; looking = nil; lastFrameAt = nil
         }
     }
 
     func stop() {
-        guard isRunning else { return }
+        wantsCamera = false
+        recoveryTask?.cancel(); recoveryTask = nil
         queue.async { [weak self] in self?.session.stopRunning() }
-        isRunning = false; looking = nil; status = "Camera is off"
+        isRunning = false; looking = nil; lastFrameAt = nil; status = "Camera is off"
+    }
+
+    private func handleCameraFailure(_ message: String) {
+        isRunning = false; looking = nil; lastFrameAt = nil; status = message
+        guard wantsCamera else { return }
+        recoveryTask?.cancel()
+        recoveryTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            guard !Task.isCancelled, let self, self.wantsCamera else { return }
+            await self.start()
+        }
     }
 
     private func configure() throws {
@@ -61,8 +108,23 @@ import Foundation
     }
 
     func freshLooking(at date: Date = .now) -> Bool? {
-        guard isRunning, let lastFrameAt, date.timeIntervalSince(lastFrameAt) < 2.5 else { return nil }
+        guard isRunning, let lastFrameAt, date.timeIntervalSince(lastFrameAt) >= 0,
+              date.timeIntervalSince(lastFrameAt) < 2.5 else { return nil }
         return looking
+    }
+
+    private static func eyeIsOpenAndCentered(_ eye: VNFaceLandmarkRegion2D, pupil: VNFaceLandmarkRegion2D) -> Bool {
+        let points = eye.normalizedPoints
+        let pupils = pupil.normalizedPoints
+        guard !points.isEmpty, !pupils.isEmpty else { return false }
+        let minX = points.map(\.x).min()!, maxX = points.map(\.x).max()!
+        let minY = points.map(\.y).min()!, maxY = points.map(\.y).max()!
+        let width = maxX - minX, height = maxY - minY
+        guard width > 0, height / width > 0.12 else { return false }
+        let pupilX = pupils.map(\.x).reduce(0, +) / CGFloat(pupils.count)
+        let pupilY = pupils.map(\.y).reduce(0, +) / CGFloat(pupils.count)
+        let x = (pupilX - minX) / width, y = (pupilY - minY) / height
+        return (0.2...0.8).contains(x) && (0.2...0.8).contains(y)
     }
 
     private enum CameraError: LocalizedError {
@@ -83,22 +145,25 @@ extension CameraAttentionMonitor: AVCaptureVideoDataOutputSampleBufferDelegate {
         let request = VNDetectFaceLandmarksRequest()
         do {
             try VNImageRequestHandler(cvPixelBuffer: buffer, orientation: .leftMirrored).perform([request])
-            let face = request.results?.first
+            let face = request.results?.max { $0.boundingBox.width * $0.boundingBox.height < $1.boundingBox.width * $1.boundingBox.height }
             let result: Bool? = face.map { observation in
                 guard abs(observation.yaw?.doubleValue ?? 1) < 0.32,
                       abs(observation.roll?.doubleValue ?? 1) < 0.38,
+                      (0.2...0.8).contains(observation.boundingBox.midX),
+                      (0.15...0.85).contains(observation.boundingBox.midY),
                       let landmarks = observation.landmarks,
-                      landmarks.leftEye != nil, landmarks.rightEye != nil else { return false }
-                let centerX = observation.boundingBox.midX
-                return (0.2...0.8).contains(centerX)
+                      let leftEye = landmarks.leftEye, let rightEye = landmarks.rightEye,
+                      let leftPupil = landmarks.leftPupil, let rightPupil = landmarks.rightPupil else { return false }
+                return Self.eyeIsOpenAndCentered(leftEye, pupil: leftPupil)
+                    && Self.eyeIsOpenAndCentered(rightEye, pupil: rightPupil)
             }
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.looking = result
                 self.lastFrameAt = .now
                 if self.lastResultAt.timeIntervalSinceNow < -0.7 {
-                    self.status = result == true ? "Face centered · processed on this device" :
-                        result == false ? "Looking away or no face · processed on this device" : "No face detected · processed on this device"
+                    self.status = result == true ? "Eyes centered · on-device estimate" :
+                        result == false ? "Looking away · on-device estimate" : "No face detected · on-device estimate"
                     self.lastResultAt = .now
                 }
             }
