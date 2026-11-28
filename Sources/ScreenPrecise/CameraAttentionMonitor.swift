@@ -79,6 +79,7 @@ import Foundation
     }
 
     private func handleCameraFailure(_ message: String) {
+        queue.async { [weak self] in self?.session.stopRunning() }
         isRunning = false; looking = nil; lastFrameAt = nil; status = message
         guard wantsCamera else { return }
         recoveryTask?.cancel()
@@ -113,7 +114,7 @@ import Foundation
         return looking
     }
 
-    private static func eyeIsOpenAndCentered(_ eye: VNFaceLandmarkRegion2D, pupil: VNFaceLandmarkRegion2D) -> Bool {
+    nonisolated private static func eyeIsOpenAndCentered(_ eye: VNFaceLandmarkRegion2D, pupil: VNFaceLandmarkRegion2D) -> Bool {
         let points = eye.normalizedPoints
         let pupils = pupil.normalizedPoints
         guard !points.isEmpty, !pupils.isEmpty else { return false }
