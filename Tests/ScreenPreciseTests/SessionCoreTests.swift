@@ -12,7 +12,7 @@ final class SessionCoreTests: XCTestCase {
         XCTAssertEqual(session.tick(looking: false), .breakTime)
         XCTAssertEqual(session.tick(looking: false), .breakTime)
         XCTAssertEqual(session.phase, .focusing)
-        XCTAssertEqual(session.breaksCompleted, 1)
+        XCTAssertEqual(session.breaksCompleted, 1); XCTAssertEqual(session.tick(looking: false), .away); XCTAssertEqual(session.breaksCompleted, 1)
     }
 
     func testShortAwayDoesNotCompleteBreakAndLookingInterruptsRest() {
