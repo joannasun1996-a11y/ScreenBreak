@@ -50,7 +50,7 @@ jobs:
     runs-on: macos-26
     environment: testflight
     env:
-      APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
       APPLE_IOS_PROFILE_NAME: ScreenPrecise iOS App Store
       APPLE_MACOS_PROFILE_NAME: ScreenPrecise macOS App Store
       MARKETING_VERSION: ${{ inputs.marketing_version }}
