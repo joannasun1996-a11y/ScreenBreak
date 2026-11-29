@@ -1,0 +1,8 @@
+// Values are injected through the protected GitHub Actions `testflight` environment.
+// Never put certificates, private keys, passwords, or API keys in this file.
+CODE_SIGN_STYLE = Manual
+DEVELOPMENT_TEAM = $(APPLE_TEAM_ID)
+CODE_SIGN_IDENTITY[sdk=iphoneos*] = Apple Distribution
+CODE_SIGN_IDENTITY[sdk=macosx*] = Apple Distribution
+PROVISIONING_PROFILE_SPECIFIER[sdk=iphoneos*] = $(APPLE_IOS_PROFILE_NAME)
+PROVISIONING_PROFILE_SPECIFIER[sdk=macosx*] = $(APPLE_MACOS_PROFILE_NAME)

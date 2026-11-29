@@ -4,6 +4,12 @@ options:
   deploymentTarget:
     iOS: "17.0"
     macOS: "14.0"
+
+configs:
+  Debug: debug
+  Release: release
+  AppStore: release
+
 targets:
   ScreenPreciseCore:
     type: framework
@@ -17,9 +23,13 @@ targets:
         PRODUCT_NAME: ScreenPreciseCore
         DEFINES_MODULE: YES
         SWIFT_VERSION: "5.9"
+        GENERATE_INFOPLIST_FILE: YES
+
   ScreenPrecise:
     type: application
     supportedDestinations: [iOS, macOS]
+    configFiles:
+      AppStore: Apple/AppStore.xcconfig
     scheme:
       testTargets:
         - ScreenPreciseCoreTests
@@ -60,6 +70,7 @@ targets:
         ENABLE_APP_SANDBOX[sdk=macosx*]: YES
         ENABLE_HARDENED_RUNTIME[sdk=macosx*]: YES
         SUPPORTS_MACCATALYST: NO
+
   ScreenPreciseCoreTests:
     type: bundle.unit-test
     supportedDestinations: [macOS]
