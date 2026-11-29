@@ -10,8 +10,22 @@ import ServiceManagement
 @MainActor final class ScreenPreciseModel: ObservableObject {
     static let legacyProductID = ProEntitlementPolicy.legacyProductID
     static let productID = ProEntitlementPolicy.annualProductID
-    @Published var focusMinutes: Int { didSet { UserDefaults.standard.set(focusMinutes, forKey: "focusMinutes"); if sessionInitialized { session.setDurations(focusLimit: TimeInterval(focusMinutes * 60), breakDuration: TimeInterval(breakMinutes * 60)) } } }
-    @Published var breakMinutes: Int { didSet { UserDefaults.standard.set(breakMinutes, forKey: "breakMinutes"); if sessionInitialized { session.setDurations(focusLimit: TimeInterval(focusMinutes * 60), breakDuration: TimeInterval(breakMinutes * 60)) } } }
+    @Published var focusLimitSeconds: Double { didSet {
+        let value = Self.clampedSetting(focusLimitSeconds, range: 1...86_400)
+        if value != focusLimitSeconds { focusLimitSeconds = value; return }
+        UserDefaults.standard.set(value, forKey: "focusLimitSeconds")
+        UserDefaults.standard.set(Int((value / 60).rounded()), forKey: "focusMinutes")
+        updateSessionDurations()
+    } }
+    @Published var breakDurationSeconds: Double { didSet {
+        let value = Self.clampedSetting(breakDurationSeconds, range: 1...14_400)
+        if value != breakDurationSeconds { breakDurationSeconds = value; return }
+        UserDefaults.standard.set(value, forKey: "breakDurationSeconds")
+        UserDefaults.standard.set(Int((value / 60).rounded()), forKey: "breakMinutes")
+        updateSessionDurations()
+    } }
+    @Published var reportName: String { didSet { UserDefaults.standard.set(String(reportName.prefix(100)), forKey: "reportName") } }
+    @Published var exportURL: URL?
     @Published var reports: [DailyReport] = []
     @Published var phase: SessionPhase = .stopped
     @Published var focusSeconds: TimeInterval = 0
@@ -46,19 +60,22 @@ import ServiceManagement
 
     init() {
         let defaults = UserDefaults.standard
-        focusMinutes = Self.validatedMinutes(defaults.object(forKey: "focusMinutes") as? Int, default: 120, range: 1...480)
-        breakMinutes = Self.validatedMinutes(defaults.object(forKey: "breakMinutes") as? Int, default: 10, range: 1...120)
+        let oldFocus = Self.validatedMinutes(defaults.object(forKey: "focusMinutes") as? Int, default: 120, range: 1...1_440)
+        let oldBreak = Self.validatedMinutes(defaults.object(forKey: "breakMinutes") as? Int, default: 10, range: 1...240)
+        focusLimitSeconds = Self.clampedSetting(defaults.object(forKey: "focusLimitSeconds") as? Double ?? Double(oldFocus * 60), range: 1...86_400)
+        breakDurationSeconds = Self.clampedSetting(defaults.object(forKey: "breakDurationSeconds") as? Double ?? Double(oldBreak * 60), range: 1...14_400)
+        reportName = String((defaults.string(forKey: "reportName") ?? "").prefix(100))
         cameraEnabled = defaults.object(forKey: "cameraEnabled") as? Bool ?? true
         ledger = DailyReportLedger(reports: Self.loadReports())
         ledger.setHistoryLimit(90)
         reports = ledger.reports
-        session = SessionEngine(focusLimit: TimeInterval(focusMinutes * 60), breakDuration: TimeInterval(breakMinutes * 60))
+        session = SessionEngine(focusLimit: focusLimitSeconds, breakDuration: breakDurationSeconds)
         sessionInitialized = true
         if let data = defaults.data(forKey: "activeSession"),
            let restored = try? JSONDecoder().decode(SessionEngine.self, from: data), restored.phase != .stopped {
             didRestoreSession = true
             session = restored
-            session.setDurations(focusLimit: TimeInterval(focusMinutes * 60), breakDuration: TimeInterval(breakMinutes * 60))
+            session.setDurations(focusLimit: focusLimitSeconds, breakDuration: breakDurationSeconds)
             let checkpoint = defaults.object(forKey: "sessionCheckpoint") as? Date ?? .now
             let now = Date.now
             ledger.record(.untracked, from: checkpoint, to: now)
@@ -85,6 +102,14 @@ import ServiceManagement
         guard let value, range.contains(value) else { return fallback }
         return value
     }
+    private static func clampedSetting(_ value: Double, range: ClosedRange<Double>) -> Double {
+        guard value.isFinite else { return range.lowerBound }
+        return min(range.upperBound, max(range.lowerBound, value.rounded()))
+    }
+    private func updateSessionDurations() {
+        guard sessionInitialized else { return }
+        session.setDurations(focusLimit: focusLimitSeconds, breakDuration: breakDurationSeconds)
+    }
     var cameraState: String { camera.status }
     var isRunning: Bool { phase != .stopped }
     var purchaseTerms: String? {
@@ -105,7 +130,7 @@ import ServiceManagement
         }
         return "Subscribe · \(priceAndPeriod)"
     }
-    var requiredBreak: TimeInterval { TimeInterval(breakMinutes * 60) + session.breakExtension }
+    var requiredBreak: TimeInterval { breakDurationSeconds + session.breakExtension }
 
     private static func periodText(_ period: Product.SubscriptionPeriod) -> String {
         let unit: String
@@ -128,7 +153,7 @@ import ServiceManagement
             saveSessionCheckpoint()
             return
         }
-        session.setDurations(focusLimit: TimeInterval(focusMinutes * 60), breakDuration: TimeInterval(breakMinutes * 60))
+        session.setDurations(focusLimit: focusLimitSeconds, breakDuration: breakDurationSeconds)
         UserDefaults.standard.removeObject(forKey: "activeSession")
         session.start(); phase = session.phase; lastTick = .now
         scheduleTimer()
@@ -234,11 +259,16 @@ import ServiceManagement
         }
         let classification = cameraEnabled ? camera.freshLooking(at: now) : nil
         let previousBreakCount = session.breaksCompleted
+        let wasRequiredBreak = session.phase == .breakRequired || session.phase == .resting
+        let reportThreshold = wasRequiredBreak
+            ? requiredBreak + ReportTimelineProjection.requiredBreakSettleDuration
+            : breakDurationSeconds
         let kind = session.tick(seconds: elapsed, looking: classification)
         let automaticAwayReset = session.takeAwayResetEvent()
         phase = session.phase; focusSeconds = session.focusSeconds; breakSeconds = session.restSeconds
         breaksCompleted = session.breaksCompleted
-        ledger.record(kind, from: start, to: now)
+        ledger.record(kind, from: start, to: now, isRequiredBreak: wasRequiredBreak,
+                      breakThresholdSeconds: reportThreshold)
         if automaticAwayReset {
             ledger.recordCompletedBreak(at: now)
             reports = ledger.reports
@@ -263,6 +293,27 @@ import ServiceManagement
         guard let data = UserDefaults.standard.data(forKey: "dailyReports"),
               let result = try? JSONDecoder().decode([DailyReport].self, from: data) else { return [] }
         return result.sorted { $0.day > $1.day }
+    }
+
+    func exportHTML(reports selectedReports: [DailyReport], filename: String) {
+        exportURL = nil
+        guard !selectedReports.isEmpty else { message = "There is no report data to export yet."; return }
+        let safeFilename = filename.filter { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }
+        guard !safeFilename.isEmpty else { message = "The report filename is not valid."; return }
+        do {
+            let documents = try FileManager.default.url(for: .documentDirectory, in: .userDomainMask,
+                                                        appropriateFor: nil, create: true)
+            let directory = documents.appendingPathComponent("ScreenPrecise Reports", isDirectory: true)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let destination = directory.appendingPathComponent("\(safeFilename).html")
+            let contents = HTMLReportRenderer.render(reports: selectedReports, reportName: reportName,
+                breakThreshold: breakDurationSeconds)
+            try contents.write(to: destination, atomically: true, encoding: .utf8)
+            exportURL = destination
+        } catch {
+            exportURL = nil
+            message = "Could not create the HTML report: \(error.localizedDescription)"
+        }
     }
 
     func loadProduct() async {

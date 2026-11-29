@@ -17,8 +17,29 @@ public struct ActivitySegment: Codable, Identifiable, Equatable {
     public var kind: ActivityKind
     public var startedAt: Date
     public var duration: TimeInterval
-    public init(id: UUID = UUID(), kind: ActivityKind, startedAt: Date, duration: TimeInterval) {
+    public var isRequiredBreak: Bool
+    public var breakThresholdSeconds: TimeInterval?
+    public init(id: UUID = UUID(), kind: ActivityKind, startedAt: Date, duration: TimeInterval,
+                isRequiredBreak: Bool = false, breakThresholdSeconds: TimeInterval? = nil) {
         self.id = id; self.kind = kind; self.startedAt = startedAt; self.duration = duration
+        self.isRequiredBreak = isRequiredBreak; self.breakThresholdSeconds = breakThresholdSeconds
+    }
+    private enum CodingKeys: String, CodingKey { case id, kind, startedAt, duration, isRequiredBreak, breakThresholdSeconds }
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        kind = try values.decode(ActivityKind.self, forKey: .kind)
+        startedAt = try values.decode(Date.self, forKey: .startedAt)
+        duration = try values.decode(TimeInterval.self, forKey: .duration)
+        isRequiredBreak = try values.decodeIfPresent(Bool.self, forKey: .isRequiredBreak) ?? false
+        breakThresholdSeconds = try values.decodeIfPresent(TimeInterval.self, forKey: .breakThresholdSeconds)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(id, forKey: .id); try values.encode(kind, forKey: .kind)
+        try values.encode(startedAt, forKey: .startedAt); try values.encode(duration, forKey: .duration)
+        try values.encode(isRequiredBreak, forKey: .isRequiredBreak)
+        try values.encodeIfPresent(breakThresholdSeconds, forKey: .breakThresholdSeconds)
     }
 }
 public struct DailyReport: Codable, Identifiable, Equatable {
@@ -80,7 +101,8 @@ public struct DailyReportLedger {
     public init(reports: [DailyReport] = [], calendar: Calendar = .current, historyLimit: Int = 90) {
         self.reports = reports; self.calendar = calendar; self.historyLimit = max(1, historyLimit); normalize()
     }
-    public mutating func record(_ kind: ActivityKind, from start: Date, to end: Date) {
+    public mutating func record(_ kind: ActivityKind, from start: Date, to end: Date,
+                                isRequiredBreak: Bool = false, breakThresholdSeconds: TimeInterval? = nil) {
         guard end > start else { return }
         var cursor = start
         while cursor < end {
@@ -90,14 +112,20 @@ public struct DailyReportLedger {
             if let index = reports.firstIndex(where: { $0.day == key }) {
                 var report = reports[index]
                 if let last = report.segments.last, last.kind == kind,
+                   last.isRequiredBreak == isRequiredBreak,
+                   last.breakThresholdSeconds == breakThresholdSeconds,
                    abs(last.startedAt.addingTimeInterval(last.duration).timeIntervalSince(cursor)) < 0.001 {
                     report.segments[report.segments.count - 1].duration += sliceEnd.timeIntervalSince(cursor)
                 } else {
-                    report.segments.append(ActivitySegment(kind: kind, startedAt: cursor, duration: sliceEnd.timeIntervalSince(cursor)))
+                    report.segments.append(ActivitySegment(kind: kind, startedAt: cursor,
+                        duration: sliceEnd.timeIntervalSince(cursor), isRequiredBreak: isRequiredBreak,
+                        breakThresholdSeconds: breakThresholdSeconds))
                 }
                 reports[index] = report
             } else {
-                reports.append(DailyReport(day: key, segments: [ActivitySegment(kind: kind, startedAt: cursor, duration: sliceEnd.timeIntervalSince(cursor))]))
+                reports.append(DailyReport(day: key, segments: [ActivitySegment(kind: kind, startedAt: cursor,
+                    duration: sliceEnd.timeIntervalSince(cursor), isRequiredBreak: isRequiredBreak,
+                    breakThresholdSeconds: breakThresholdSeconds)]))
             }
             cursor = sliceEnd
         }

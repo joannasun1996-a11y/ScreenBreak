@@ -1,7 +1,7 @@
 name: Build Apple apps
 on:
   push:
-    branches: [feature/screenprecise-apple]
+    branches: [feature/screenprecise-apple, feature/screenprecise-parity]
   pull_request:
     branches: [main]
   workflow_dispatch:

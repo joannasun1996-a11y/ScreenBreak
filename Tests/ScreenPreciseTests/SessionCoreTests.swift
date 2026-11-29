@@ -284,4 +284,62 @@ final class SessionCoreTests: XCTestCase {
         XCTAssertFalse(IntroductoryOfferPolicy.shouldAdvertiseFreeTrial(accountEligible: false, hasFreeTrialOffer: true))
         XCTAssertFalse(IntroductoryOfferPolicy.shouldAdvertiseFreeTrial(accountEligible: true, hasFreeTrialOffer: false))
     }
+
+    func testReportTimelineUsesGreenRedBlueAndUnknownWithWindowsThresholds() {
+        let start = Date(timeIntervalSince1970: 1_700_000_000)
+        let report = DailyReport(day: "2025-01-02", segments: [
+            ActivitySegment(kind: .screen, startedAt: start, duration: 60),
+            ActivitySegment(kind: .away, startedAt: start.addingTimeInterval(60), duration: 1),
+            ActivitySegment(kind: .away, startedAt: start.addingTimeInterval(61), duration: 4,
+                            breakThresholdSeconds: 10),
+            ActivitySegment(kind: .untracked, startedAt: start.addingTimeInterval(65), duration: 8),
+            ActivitySegment(kind: .away, startedAt: start.addingTimeInterval(73), duration: 12,
+                            isRequiredBreak: true, breakThresholdSeconds: 12)
+        ])
+        let result = ReportTimelineProjection.segments(from: report, defaultBreakThreshold: 10)
+        XCTAssertEqual(result.map(\.kind), [.screen, .away, .untracked, .breakTime])
+        XCTAssertEqual(result[1].duration, 5, accuracy: 0.001)
+        XCTAssertEqual(result[3].duration, 12, accuracy: 0.001)
+    }
+
+    func testTimelineUsesTheThresholdCapturedWithEachAwayInterval() {
+        let start = Date(timeIntervalSince1970: 1_700_000_000)
+        let report = DailyReport(day: "2025-01-02", segments: [
+            ActivitySegment(kind: .away, startedAt: start, duration: 6, isRequiredBreak: true,
+                            breakThresholdSeconds: 18),
+            ActivitySegment(kind: .breakTime, startedAt: start.addingTimeInterval(6), duration: 6,
+                            isRequiredBreak: true, breakThresholdSeconds: 18)
+        ])
+        let result = ReportTimelineProjection.segments(from: report, defaultBreakThreshold: 1)
+        XCTAssertEqual(result.count, 1)
+        XCTAssertEqual(result.first?.kind, .away)
+        XCTAssertEqual(result.first?.duration, 12)
+    }
+
+    func testSearchFindsISOAndLocalizedDateText() {
+        let reports = [DailyReport(day: "2025-02-03"), DailyReport(day: "2024-12-31")]
+        XCTAssertEqual(DailyReportSearch.filter(reports, query: "2025-02").map(\.day), ["2025-02-03"])
+        XCTAssertEqual(DailyReportSearch.filter(reports, query: "December 31, 2024", locale: Locale(identifier: "en_US")).map(\.day), ["2024-12-31"])
+        XCTAssertEqual(DailyReportSearch.filter(reports, query: "no match").count, 0)
+    }
+
+    func testHTMLReportEscapesNamesAndIncludesMultipleReportDays() {
+        let first = DailyReport(day: "2025-02-03", segments: [ActivitySegment(
+            kind: .screen, startedAt: Date(timeIntervalSince1970: 1_738_590_000), duration: 120)])
+        let second = DailyReport(day: "2025-02-02")
+        let html = HTMLReportRenderer.render(reports: [first, second], reportName: "<script>&'\"", breakThreshold: 600,
+                                             generatedAt: Date(timeIntervalSince1970: 1_738_590_000))
+        XCTAssertTrue(html.contains("&lt;script&gt;&amp;&#39;&quot;"))
+        XCTAssertFalse(html.contains("<script>&'\""))
+        XCTAssertTrue(html.contains("2025-02-03"))
+        XCTAssertTrue(html.contains("2025-02-02"))
+        XCTAssertTrue(html.contains("aria-label=\"Hourly activity timeline\""))
+    }
+
+    func testPreviousReportDataDecodesWithoutTimelineMetadata() throws {
+        let oldJSON = #"[{"day":"2025-02-03","breaksCompleted":1,"segments":[{"id":"00000000-0000-0000-0000-000000000001","kind":"away","startedAt":0,"duration":3}]}]"#.data(using: .utf8)!
+        let reports = try JSONDecoder().decode([DailyReport].self, from: oldJSON)
+        XCTAssertEqual(reports.first?.segments.first?.isRequiredBreak, false)
+        XCTAssertNil(reports.first?.segments.first?.breakThresholdSeconds)
+    }
 }

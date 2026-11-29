@@ -15,6 +15,7 @@ import Foundation
     }
     private let sessionBox = SessionBox()
     private var session: AVCaptureSession { sessionBox.value }
+    var previewSession: AVCaptureSession? { isRunning ? session : nil }
     private let queue = DispatchQueue(label: "com.screenprecise.camera")
     private var configured = false
     private var wantsCamera = false
@@ -187,7 +188,7 @@ extension CameraAttentionMonitor: AVCaptureVideoDataOutputSampleBufferDelegate {
         do {
             try VNImageRequestHandler(cvPixelBuffer: buffer, orientation: .leftMirrored).perform([request])
             let face = request.results?.max { $0.boundingBox.width * $0.boundingBox.height < $1.boundingBox.width * $1.boundingBox.height }
-            let result: Bool? = face.map { observation in
+            let result: Bool = face.map { observation in
                 guard abs(observation.yaw?.doubleValue ?? 1) < 0.32,
                       abs(observation.roll?.doubleValue ?? 1) < 0.38,
                       (0.2...0.8).contains(observation.boundingBox.midX),
@@ -197,14 +198,15 @@ extension CameraAttentionMonitor: AVCaptureVideoDataOutputSampleBufferDelegate {
                       let leftPupil = landmarks.leftPupil, let rightPupil = landmarks.rightPupil else { return false }
                 return Self.eyeIsOpenAndCentered(leftEye, pupil: leftPupil)
                     && Self.eyeIsOpenAndCentered(rightEye, pupil: rightPupil)
-            }
+            } ?? false
+            let resultStatus = face == nil ? "No face detected · counted as away" :
+                result ? "Eyes centered · on-device estimate" : "Looking away · on-device estimate"
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.looking = result
                 self.lastFrameAt = .now
                 if self.lastResultAt.timeIntervalSinceNow < -0.7 {
-                    self.status = result == true ? "Eyes centered · on-device estimate" :
-                        result == false ? "Looking away · on-device estimate" : "No face detected · on-device estimate"
+                    self.status = resultStatus
                     self.lastResultAt = .now
                 }
             }

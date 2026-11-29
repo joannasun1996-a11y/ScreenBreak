@@ -26,8 +26,11 @@ struct MainView: View {
     @ObservedObject var model: ScreenPreciseModel
     @Environment(\.openURL) private var openURL
     @State private var selectedTab = 0
-    @State private var showingSettings = false
+    @State private var activeSheet: MainSheet?
     @State private var showingResetConfirmation = false
+    @State private var showingCameraPreview = false
+    @AppStorage("hasSeenWelcome") private var hasSeenWelcome = false
+    private enum MainSheet: String, Identifiable, Equatable { case settings, tutorial; var id: String { rawValue } }
     var body: some View {
         NavigationStack {
             VStack(spacing: 18) {
@@ -37,7 +40,9 @@ struct MainView: View {
                     Text("ScreenPrecise").font(.title2.bold())
                     Spacer()
                     if model.isPro { Label("Pro", systemImage: "sparkles").font(.subheadline.bold()).foregroundStyle(.orange) }
-                    Button { showingSettings = true } label: { Image(systemName: "gearshape").font(.title3) }
+                    Button { activeSheet = .tutorial } label: { Image(systemName: "questionmark.circle").font(.title3) }
+                        .accessibilityLabel("How ScreenPrecise works")
+                    Button { activeSheet = .settings } label: { Image(systemName: "gearshape").font(.title3) }
                         .accessibilityLabel("Settings")
                 }
                 Picker("ScreenPrecise", selection: $selectedTab) {
@@ -61,8 +66,11 @@ struct MainView: View {
                     .font(.caption2).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding()
-            .sheet(isPresented: $showingSettings) {
-                SettingsView(model: model)
+            .sheet(item: $activeSheet) { page in
+                Group {
+                    if page == .settings { SettingsView(model: model) }
+                    else { WelcomeView { hasSeenWelcome = true; activeSheet = nil } }
+                }
                     #if os(macOS)
                     .frame(minWidth: 340, minHeight: 430)
                     #endif
@@ -82,6 +90,7 @@ struct MainView: View {
             } message: {
                 Text("This clears the current session timers and completed-break count. Your saved daily reports will remain.")
             }
+            .onAppear { if !hasSeenWelcome { activeSheet = .tutorial } }
         }
     }
 
@@ -94,7 +103,7 @@ struct MainView: View {
                     .contentTransition(.numericText())
                 Text(model.phase == .breakRequired || model.phase == .resting
                      ? "Break goal: \(DurationText.string(model.requiredBreak))"
-                     : "Focus goal: \(model.focusMinutes) min")
+                     : "Focus goal: \(DurationText.string(model.focusLimitSeconds))")
                     .font(.subheadline).foregroundStyle(.secondary)
             }.frame(maxWidth: .infinity).padding(.vertical, 14)
                 .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 22))
@@ -133,6 +142,25 @@ struct MainView: View {
                 #endif
             }.padding().frame(maxWidth: .infinity, alignment: .leading)
                 .background(.quaternary.opacity(0.25), in: RoundedRectangle(cornerRadius: 16))
+            if model.cameraEnabled {
+                Button(showingCameraPreview ? "Hide camera preview" : "Show camera preview") {
+                    showingCameraPreview.toggle()
+                    if showingCameraPreview && !model.isRunning { Task { await model.camera.start() } }
+                    if !showingCameraPreview && !model.isRunning { model.camera.stop() }
+                }
+                .accessibilityHint("Shows a live camera preview on this device only. The preview is not saved or uploaded.")
+                if showingCameraPreview {
+                    if let capture = model.camera.previewSession {
+                        CameraPreviewView(session: capture)
+                            .frame(height: 210)
+                            .clipShape(RoundedRectangle(cornerRadius: 14))
+                            .accessibilityLabel("Live camera preview, processed on this device")
+                    } else {
+                        Label(model.cameraState, systemImage: "camera.badge.ellipsis")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
             if model.cameraEnabled && model.isRunning && model.camera.freshLooking() == nil {
                 Label(model.cameraState, systemImage: "exclamationmark.triangle.fill")
                     .font(.caption).foregroundStyle(.orange).frame(maxWidth: .infinity, alignment: .leading)
@@ -166,27 +194,60 @@ struct MainView: View {
 struct ReportsView: View {
     @ObservedObject var model: ScreenPreciseModel
     @Environment(\.openURL) private var openURL
+    @State private var searchText = ""
+    @State private var selectedReport: DailyReport?
+    @State private var shareURL: URL?
     private var visibleReports: [DailyReport] { model.isPro ? model.reports : Array(model.reports.prefix(7)) }
+    private var matchingReports: [DailyReport] { DailyReportSearch.filter(visibleReports, query: searchText) }
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 Text("Daily reports").font(.title2.bold())
-                Text("Screen time is green, short time away is red, completed breaks are blue, and camera downtime is gray.")
+                Text("Green is screen time, red is short time away, blue is a completed break, and gray is untracked.")
                     .font(.subheadline).foregroundStyle(.secondary)
+                TextField("Search report dates", text: $searchText)
+                    .textFieldStyle(.roundedBorder)
+                    .accessibilityLabel("Search report history by date")
+                HStack {
+                    Menu("Export HTML") {
+                        Button("Today") { export(reports: visibleReports.filter { $0.day == todayKey }, filename: "ScreenPrecise-report-\(todayKey)") }
+                        Button("Last 7 available days") { export(reports: Array(visibleReports.prefix(7)), filename: "ScreenPrecise-reports-last-7-days") }
+                        Button("All available reports") { export(reports: visibleReports, filename: "ScreenPrecise-reports-all") }
+                    }
+                    .disabled(visibleReports.isEmpty)
+                    if let shareURL {
+                        ShareLink(item: shareURL, preview: SharePreview("ScreenPrecise HTML report")) {
+                            Label("Share or email", systemImage: "square.and.arrow.up")
+                        }
+                        .accessibilityHint("Use the system share sheet to save the report or send it with an email account configured on this device.")
+                    }
+                }
                 if visibleReports.isEmpty {
                     ContentUnavailableView("No reports yet", systemImage: "chart.bar.xaxis", description: Text("Start a session to create today's report."))
+                } else if matchingReports.isEmpty {
+                    ContentUnavailableView.search(text: searchText)
                 }
-                ForEach(visibleReports) { report in
+                ForEach(matchingReports) { report in
                     VStack(alignment: .leading, spacing: 10) {
-                        HStack { Text(report.day).font(.headline); Spacer(); Text("\(report.breaksCompleted) breaks").font(.caption).foregroundStyle(.secondary) }
-                        ActivityBar(report: report).frame(height: 15)
+                        HStack {
+                            Text(report.day).font(.headline)
+                            Spacer()
+                            Text("\(report.breaksCompleted) breaks").font(.caption).foregroundStyle(.secondary)
+                        }
+                        ActivityBar(report: report, breakThreshold: model.breakDurationSeconds).frame(height: 16)
                         HStack(spacing: 10) {
-                            reportTotal("Screen", report.total(for: .screen), color: .green)
-                            reportTotal("Away", report.total(for: .away), color: .red)
+                            reportTotal("Screen", projectedTotal(report, .screen), color: .green)
+                            reportTotal("Away", projectedTotal(report, .away), color: .red)
                         }
                         HStack(spacing: 10) {
-                            reportTotal("Break", report.total(for: .breakTime), color: .blue)
-                            reportTotal("Untracked", report.total(for: .untracked), color: .gray)
+                            reportTotal("Break", projectedTotal(report, .breakTime), color: .blue)
+                            reportTotal("Untracked", projectedTotal(report, .untracked), color: .gray)
+                        }
+                        HStack {
+                            Button("View hourly details") { selectedReport = report }
+                                .accessibilityHint("Opens a horizontally scrollable hourly timeline and detailed activity list.")
+                            Spacer()
+                            Button("Export this day") { export(reports: [report], filename: "ScreenPrecise-report-\(report.day)") }
                         }
                     }.padding().background(.quaternary.opacity(0.25), in: RoundedRectangle(cornerRadius: 16))
                 }
@@ -209,10 +270,33 @@ struct ReportsView: View {
                 }
             }.padding(.vertical, 4)
         }
+        .sheet(item: $selectedReport) { report in
+            ReportDetailView(report: report, breakThreshold: model.breakDurationSeconds,
+                             reportName: model.reportName) {
+                model.exportHTML(reports: [report], filename: "ScreenPrecise-report-\(report.day)")
+                return model.exportURL
+            }
+            #if os(macOS)
+            .frame(minWidth: 600, minHeight: 650)
+            #endif
+        }
     }
     private func reportTotal(_ label: String, _ seconds: TimeInterval, color: Color) -> some View {
         HStack(spacing: 4) { Circle().fill(color).frame(width: 7, height: 7); Text("\(label): \(DurationText.string(seconds))") }
             .font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+    }
+    private var todayKey: String {
+        let parts = Calendar.current.dateComponents([.year, .month, .day], from: .now)
+        return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
+    }
+    private func projectedTotal(_ report: DailyReport, _ kind: ActivityKind) -> TimeInterval {
+        ReportTimelineProjection.segments(from: report, defaultBreakThreshold: model.breakDurationSeconds)
+            .filter { $0.kind == kind }.reduce(0) { $0 + $1.duration }
+    }
+    private func export(reports: [DailyReport], filename: String) {
+        guard !reports.isEmpty else { model.message = "There is no report data to export yet."; return }
+        model.exportHTML(reports: reports, filename: filename)
+        shareURL = model.exportURL
     }
     private func manageSubscription() {
         #if os(iOS)
@@ -225,19 +309,184 @@ struct ReportsView: View {
 
 struct ActivityBar: View {
     let report: DailyReport
+    let breakThreshold: TimeInterval
     private let colors: [ActivityKind: Color] = [.screen: .green, .away: .red, .breakTime: .blue, .untracked: .gray]
     var body: some View {
         GeometryReader { geometry in
-            let total = max(report.segments.reduce(0) { $0 + $1.duration }, 1)
-            HStack(spacing: 1) {
-                ForEach(report.segments) { segment in
+            let segments = ReportTimelineProjection.segments(from: report, defaultBreakThreshold: breakThreshold)
+            let rangeStart = segments.first?.startedAt ?? .now
+            let rangeEnd = segments.last?.endedAt ?? rangeStart.addingTimeInterval(1)
+            let total = max(rangeEnd.timeIntervalSince(rangeStart), 1)
+            ZStack(alignment: .leading) {
+                Capsule().fill(.quaternary)
+                ForEach(segments) { segment in
                     Rectangle().fill(colors[segment.kind] ?? .gray)
                         .frame(width: max(1, geometry.size.width * segment.duration / total))
+                        .offset(x: geometry.size.width * segment.startedAt.timeIntervalSince(rangeStart) / total)
                         .accessibilityLabel("\(segment.kind.title), \(DurationText.string(segment.duration))")
                 }
             }.clipShape(Capsule())
         }
         .accessibilityElement(children: .contain)
+    }
+}
+
+struct ReportDetailView: View {
+    let report: DailyReport
+    let breakThreshold: TimeInterval
+    let reportName: String
+    let onExport: () -> URL?
+    @Environment(\.dismiss) private var dismiss
+    @State private var shareURL: URL?
+    private var segments: [ReportTimelineSegment] {
+        ReportTimelineProjection.segments(from: report, defaultBreakThreshold: breakThreshold)
+    }
+    private let colors: [ActivityKind: Color] = [.screen: .green, .away: .red, .breakTime: .blue, .untracked: .gray]
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    Text("\(reportName.isEmpty ? "ScreenPrecise" : reportName) · \(report.day)")
+                        .font(.title2.bold())
+                    Text("Hourly timeline · swipe or scroll sideways to review the day. Green = screen, red = short away, blue = full break, gray = not tracked.")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                    ReportHourlyTimeline(segments: segments)
+                    Text("Activity details").font(.headline)
+                    if segments.isEmpty {
+                        ContentUnavailableView("No activity recorded", systemImage: "chart.bar.xaxis")
+                    } else {
+                        ForEach(segments) { segment in
+                            HStack(alignment: .top, spacing: 10) {
+                                Circle().fill(colors[segment.kind] ?? .gray).frame(width: 10, height: 10).padding(.top, 5)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(segment.kind.title).font(.subheadline.bold())
+                                    Text("\(segment.startedAt.formatted(date: .omitted, time: .shortened)) – \(segment.endedAt.formatted(date: .omitted, time: .shortened)) · \(DurationText.string(segment.duration))")
+                                        .font(.caption).foregroundStyle(.secondary)
+                                }
+                            }.frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                    HStack {
+                        Button("Export HTML") { shareURL = onExport() }
+                        if let shareURL {
+                            ShareLink(item: shareURL, preview: SharePreview("ScreenPrecise report for \(report.day)")) {
+                                Label("Share or email", systemImage: "square.and.arrow.up")
+                            }
+                        }
+                    }
+                    Text("Manual sharing uses the Apple system share sheet. Choose Mail to send the HTML report with an email account configured on this device, or choose Files to save it. ScreenPrecise does not store email passwords or send messages in the background.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }.padding()
+            }
+            .navigationTitle("Report details")
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        }
+    }
+}
+
+struct ReportHourlyTimeline: View {
+    let segments: [ReportTimelineSegment]
+    private let colors: [ActivityKind: Color] = [.screen: .green, .away: .red, .breakTime: .blue, .untracked: .gray]
+    private var hours: [Date] {
+        guard let first = segments.first?.startedAt,
+              let last = segments.last?.endedAt.addingTimeInterval(-0.001) else { return [] }
+        let calendar = Calendar.current
+        var cursor = calendar.dateInterval(of: .hour, for: first)?.start ?? first
+        let lastHour = calendar.dateInterval(of: .hour, for: last)?.start ?? last
+        var result: [Date] = []
+        while cursor <= lastHour && result.count < 48 {
+            result.append(cursor)
+            guard let next = calendar.date(byAdding: .hour, value: 1, to: cursor), next > cursor else { break }
+            cursor = next
+        }
+        return result
+    }
+
+    var body: some View {
+        GeometryReader { geometry in
+            let pageWidth = max(320, geometry.size.width)
+            ScrollView(.horizontal) {
+                LazyHStack(spacing: 12) {
+                    ForEach(Array(hours.enumerated()), id: \.offset) { index, hour in
+                        hourPage(hour, index: index, width: pageWidth)
+                    }
+                }.scrollTargetLayout()
+            }
+            .scrollIndicators(.visible)
+            .scrollTargetBehavior(.paging)
+        }
+        .frame(height: 115)
+        .accessibilityLabel("Scrollable hourly activity timeline")
+    }
+
+    private func hourPage(_ hour: Date, index: Int, width: CGFloat) -> some View {
+        let end = Calendar.current.date(byAdding: .hour, value: 1, to: hour) ?? hour.addingTimeInterval(3600)
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(hour.formatted(date: .omitted, time: .shortened)).font(.headline)
+                Spacer()
+                Text("Hour \(index + 1) of \(hours.count)").font(.caption).foregroundStyle(.secondary)
+            }
+            HStack { Text("\(hour.formatted(date: .omitted, time: .shortened))"); Spacer(); Text("\(hour.addingTimeInterval(1800).formatted(date: .omitted, time: .shortened))"); Spacer(); Text("\(end.formatted(date: .omitted, time: .shortened))") }
+                .font(.caption2).foregroundStyle(.secondary)
+            GeometryReader { geometry in
+                ZStack(alignment: .leading) {
+                    RoundedRectangle(cornerRadius: 6).fill(.quaternary)
+                    Rectangle().fill(.secondary.opacity(0.55)).frame(width: 1).offset(x: geometry.size.width / 2)
+                    ForEach(segments) { segment in
+                        let clippedStart = max(segment.startedAt, hour)
+                        let clippedEnd = min(segment.endedAt, end)
+                        if clippedEnd > clippedStart {
+                            let left = geometry.size.width * CGFloat(clippedStart.timeIntervalSince(hour) / 3600)
+                            let width = max(2, geometry.size.width * CGFloat(clippedEnd.timeIntervalSince(clippedStart) / 3600))
+                            Rectangle().fill(colors[segment.kind] ?? .gray)
+                                .frame(width: width, height: 32).offset(x: left)
+                                .accessibilityLabel("\(segment.kind.title), \(DurationText.string(clippedEnd.timeIntervalSince(clippedStart)))")
+                                .help("\(segment.kind.title): \(clippedStart.formatted(date: .omitted, time: .shortened))–\(clippedEnd.formatted(date: .omitted, time: .shortened))")
+                        }
+                    }
+                }.clipShape(RoundedRectangle(cornerRadius: 6))
+            }.frame(height: 32)
+        }
+        .padding(12)
+        .frame(width: width, alignment: .leading)
+        .background(.quaternary.opacity(0.22), in: RoundedRectangle(cornerRadius: 14))
+    }
+}
+
+struct WelcomeView: View {
+    let onFinish: () -> Void
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    Label("ScreenPrecise", systemImage: "eye").font(.largeTitle.bold())
+                    Text("A simple guide to sessions, breaks, and your reports.").foregroundStyle(.secondary)
+                    guide("1. Focus time", "On-device camera analysis estimates whether your face and eyes are oriented toward the screen. It is an approximation, not medical or precise eye tracking.")
+                    guide("2. Required breaks", "When your focus limit is reached, look away continuously for the configured break. A glance can interrupt required break progress; longer glances can add time.")
+                    guide("3. Report colors", "Green means looking at the screen. Red means a short away interval. Blue means the configured break threshold was reached. Gray means the camera or app could not track that period.")
+                    guide("4. Camera privacy", "Camera frames are analyzed on this device and are not saved or uploaded by ScreenPrecise. The preview appears only when you choose to show it.")
+                    #if os(iOS)
+                    guide("5. iPhone background limits", "iOS suspends ordinary apps. Camera monitoring stops in the background; that interval is marked not tracked when you return.")
+                    #else
+                    guide("5. Mac background behavior", "macOS may keep the session and camera active while the app is minimized, subject to camera permission, system availability, and login-item settings.")
+                    #endif
+                    guide("6. Reports", "Search saved days, inspect the hourly timeline, and export HTML. Use the system share sheet to save a report or send it with your configured Mail account.")
+                }.padding()
+            }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Get started", action: onFinish) } }
+        }
+        #if os(iOS)
+        .presentationDetents([.large])
+        #endif
+    }
+    private func guide(_ title: String, _ body: String) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title).font(.headline)
+            Text(body).font(.subheadline).foregroundStyle(.secondary)
+        }.frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -249,11 +498,36 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 Section("Timer") {
-                    Stepper("Focus limit: \(model.focusMinutes) minutes", value: $model.focusMinutes, in: 1...480, step: 5)
-                        .disabled(model.isRunning)
-                    Stepper("Break duration: \(model.breakMinutes) minutes", value: $model.breakMinutes, in: 1...120)
-                        .disabled(model.isRunning)
-                    Text("A break resets focus time after you look away continuously for the selected duration.")
+                    HStack {
+                        Text("Focus limit")
+                        Spacer()
+                        TextField("Seconds", value: $model.focusLimitSeconds,
+                                  format: .number.precision(.fractionLength(0)))
+                            .multilineTextAlignment(.trailing).frame(maxWidth: 115)
+                        Text("seconds").foregroundStyle(.secondary)
+                    }.disabled(model.isRunning)
+                    HStack {
+                        Text("Break duration")
+                        Spacer()
+                        TextField("Seconds", value: $model.breakDurationSeconds,
+                                  format: .number.precision(.fractionLength(0)))
+                            .multilineTextAlignment(.trailing).frame(maxWidth: 115)
+                        Text("seconds").foregroundStyle(.secondary)
+                    }.disabled(model.isRunning)
+                    Text("Focus: 1 second–24 hours. Break: 1 second–4 hours. Changes apply to the next timer interval; stop the session before editing.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    HStack {
+                        Button("20 min / 20 sec") { model.focusLimitSeconds = 1_200; model.breakDurationSeconds = 20 }
+                        Button("2 hr / 10 min") { model.focusLimitSeconds = 7_200; model.breakDurationSeconds = 600 }
+                        Button("50 min / 10 min") { model.focusLimitSeconds = 3_000; model.breakDurationSeconds = 600 }
+                    }.disabled(model.isRunning)
+                    Text("A required break resets focus after you look away continuously for the configured duration. Camera-unavailable time is treated as unknown.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Section("Reports") {
+                    TextField("Report name (optional)", text: $model.reportName)
+                        .accessibilityLabel("Name shown on exported reports")
+                    Text("Reports stay on this device. Export HTML and use the system share sheet to save a file or manually email it using an account configured in Mail. ScreenPrecise does not store mail passwords, send scheduled email, or send in the background.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Section("Camera and privacy") {
