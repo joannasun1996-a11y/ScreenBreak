@@ -63,7 +63,9 @@ Before creating paid in-app purchases or receiving proceeds, the Account Holder 
 
 ## Remaining steps for signed TestFlight and App Store builds
 
-1. On a Mac, generate/open `ScreenPrecise.xcodeproj`, select the correct Apple Developer team, verify signing for `com.screenprecise.app`, and archive for macOS and iOS. CI currently builds unsigned targets only.
+For the protected signed cloud build and TestFlight setup, see [TESTFLIGHT.md](TESTFLIGHT.md). It lists required Apple signing assets, GitHub environment variables/secrets, the manual workflow steps, and account-holder setup. No signing credentials or uploads are part of this repository.
+
+1. Configure the protected signing assets and workflow as described in [TESTFLIGHT.md](TESTFLIGHT.md), then use the manual workflow to sign and archive both platforms.
 2. Configure the subscription and legacy product in App Store Connect as above. Add a sandbox tester and test purchase, eligible and ineligible offers, cancellation, expiration, restore, billing retry/grace period, refund/revocation, and renewal on both iOS and macOS. Exercise camera permission denial/regrant, camera disconnect, minimized/sleep/wake, login item behavior, and VoiceOver on physical Apple hardware.
 3. Create or select a ScreenPrecise app record for each supported platform. Complete app privacy details, age rating, support and privacy-policy URLs, localized App Store metadata, platform screenshots, subscription review screenshot and notes. Check the exported archive's privacy manifest, app icon artwork, and generated launch-screen/orientation keys.
 4. Archive and upload using an authorized Xcode/App Store Connect workflow. Complete TestFlight internal testing first, then external beta review if desired. Submit the production app and its first subscription for App Review only after all test and metadata requirements are complete.

@@ -1,7 +1,7 @@
 name: Build Apple apps
 on:
   push:
-    branches: [feature/screenprecise-apple, feature/screenprecise-parity]
+    branches: [main, feature/screenprecise-apple, feature/screenprecise-parity, feature/screenprecise-testflight]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -9,7 +9,7 @@ permissions:
   contents: read
 jobs:
   test-and-build:
-    runs-on: macos-15
+    runs-on: macos-26
     steps:
       - name: Check out source
         uses: actions/checkout@v4
