@@ -9,7 +9,7 @@ final class SessionCoreTests: XCTestCase {
         XCTAssertEqual(session.tick(looking: true), .screen)
         XCTAssertEqual(session.tick(looking: true), .screen)
         XCTAssertEqual(session.phase, .breakRequired)
-        XCTAssertEqual(session.tick(looking: false), .breakTime)
+        XCTAssertEqual(session.tick(looking: false), .away)
         XCTAssertEqual(session.tick(looking: false), .breakTime)
         XCTAssertEqual(session.phase, .focusing)
         XCTAssertEqual(session.breaksCompleted, 1); XCTAssertEqual(session.tick(looking: false), .away); XCTAssertEqual(session.breaksCompleted, 1)
@@ -20,7 +20,7 @@ final class SessionCoreTests: XCTestCase {
         session.start()
         _ = session.tick(looking: true)
         XCTAssertEqual(session.phase, .breakRequired)
-        XCTAssertEqual(session.tick(looking: false), .breakTime)
+        XCTAssertEqual(session.tick(looking: false), .away)
         XCTAssertEqual(session.restSeconds, 1)
         XCTAssertEqual(session.tick(looking: true), .screen)
         XCTAssertEqual(session.restSeconds, 1)
@@ -29,8 +29,137 @@ final class SessionCoreTests: XCTestCase {
         for _ in 0..<9 { _ = session.tick(looking: false) }
         XCTAssertEqual(session.restSeconds, 1)
         XCTAssertEqual(session.tick(looking: false), .breakTime)
-        XCTAssertEqual(session.restSeconds, 2)
+        XCTAssertEqual(session.restSeconds, 0)
         XCTAssertEqual(session.breaksCompleted, 0)
+    }
+
+    func testProductIdentifierMatchesTheCreatedAppStoreConnectProduct() {
+        XCTAssertEqual(ProEntitlementPolicy.annualProductID, "com.screenprecise.premium.yearly")
+        XCTAssertEqual(ProEntitlementPolicy.legacyProductID, "com.screenprecise.app.pro")
+    }
+
+    func testOrdinaryAwayForConfiguredBreakResetsFocusOnce() {
+        var session = SessionEngine(focusLimit: 10, breakDuration: 3)
+        session.start()
+        _ = session.tick(seconds: 5, looking: true)
+        XCTAssertEqual(session.tick(seconds: 2, looking: false), .away)
+        XCTAssertEqual(session.focusSeconds, 5)
+        XCTAssertEqual(session.tick(seconds: 1, looking: false), .breakTime)
+        XCTAssertEqual(session.focusSeconds, 0)
+        XCTAssertEqual(session.breaksCompleted, 1)
+        _ = session.tick(seconds: 1, looking: true)
+        _ = session.tick(seconds: 8, looking: false)
+        XCTAssertEqual(session.breaksCompleted, 1)
+        XCTAssertEqual(session.focusSeconds, 0)
+    }
+
+    func testRequiredBreakSettlingDoesNotDiscardTimeAfterSettle() {
+        var session = SessionEngine(focusLimit: 1, breakDuration: 3)
+        session.start()
+        _ = session.tick(looking: true)
+        // A glance triggers a ten second settle interval.
+        _ = session.tick(seconds: 1, looking: true)
+        // One second of looking triggers the glance rule; returning away requires settling.
+        XCTAssertEqual(session.strikes, 1)
+        _ = session.tick(seconds: 10, looking: false)
+        XCTAssertEqual(session.restSeconds, 0)
+        _ = session.tick(seconds: 10, looking: false)
+        XCTAssertEqual(session.restSeconds, 0)
+        _ = session.tick(seconds: 3, looking: false)
+        XCTAssertEqual(session.phase, .focusing)
+        XCTAssertEqual(session.breaksCompleted, 1)
+    }
+
+    func testThirdBreakGlanceAddsPenaltyAndRestartsBreakProgress() {
+        var session = SessionEngine(focusLimit: 1, breakDuration: 2)
+        session.start()
+        _ = session.tick(looking: true)
+        for _ in 0..<3 {
+            _ = session.tick(seconds: 1, looking: true)
+            _ = session.tick(seconds: 10, looking: false)
+        }
+        XCTAssertEqual(session.strikes, 0)
+        XCTAssertEqual(session.breakExtension, 6, accuracy: 0.001)
+        XCTAssertEqual(session.restSeconds, 0)
+    }
+
+    func testUntrackedIntervalSplitsAndPreservesDailyReportHistory() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let oldReports = (1...10).map { day in
+            DailyReport(day: String(format: "2025-01-%02d", day))
+        }
+        var ledger = DailyReportLedger(reports: oldReports, calendar: calendar, historyLimit: 90)
+        let start = calendar.date(from: DateComponents(year: 2025, month: 2, day: 3, hour: 23, minute: 59, second: 30))!
+        let end = start.addingTimeInterval(90)
+        ledger.record(.untracked, from: start, to: end)
+        XCTAssertEqual(ledger.reports.count, 12)
+        XCTAssertEqual(ledger.reports.first?.day, "2025-02-04")
+        XCTAssertEqual(ledger.reports.first?.total(for: .untracked), 60)
+        XCTAssertEqual(ledger.reports[1].day, "2025-02-03")
+        XCTAssertEqual(ledger.reports[1].total(for: .untracked), 30)
+        ledger.setHistoryLimit(7)
+        XCTAssertEqual(ledger.reports.count, 7)
+        XCTAssertEqual(ledger.reports.first?.day, "2025-02-04")
+    }
+
+    func testUntrackedAwayCanResetFocusWithoutCountingBreakCompletion() {
+        var session = SessionEngine(focusLimit: 10, breakDuration: 5)
+        session.start()
+        _ = session.tick(seconds: 3, looking: true)
+        session.recordUntrackedInterval(5)
+        XCTAssertEqual(session.focusSeconds, 0)
+        XCTAssertEqual(session.breaksCompleted, 0)
+        XCTAssertEqual(session.phase, .focusing)
+    }
+
+    func testUntrackedTimeAfterFocusLimitCompletesRequiredBreak() {
+        var session = SessionEngine(focusLimit: 3, breakDuration: 2)
+        session.start()
+        _ = session.tick(seconds: 3, looking: true)
+        session.recordUntrackedInterval(2)
+        XCTAssertEqual(session.phase, .focusing)
+        XCTAssertEqual(session.breaksCompleted, 1)
+        XCTAssertEqual(session.focusSeconds, 0)
+    }
+
+    func testRequiredBreakCanFinishDuringLongUnknownInterval() {
+        var session = SessionEngine(focusLimit: 10, breakDuration: 5)
+        session.start()
+        _ = session.tick(seconds: 10, looking: true)
+        session.recordUntrackedInterval(5)
+        XCTAssertEqual(session.phase, .focusing)
+        XCTAssertEqual(session.breaksCompleted, 1)
+        XCTAssertEqual(session.focusSeconds, 0)
+        _ = session.tick(seconds: 3, looking: true)
+        XCTAssertEqual(session.focusSeconds, 3)
+        XCTAssertEqual(session.breaksCompleted, 1)
+    }
+
+    func testRequiredBreakCanBeCompletedByExplicitInterruptionRecovery() {
+        var session = SessionEngine(focusLimit: 10, breakDuration: 5)
+        session.start()
+        _ = session.tick(seconds: 10, looking: true)
+        session.recordRequiredBreakCompletedDuringInterruption()
+        XCTAssertEqual(session.phase, .focusing)
+        XCTAssertEqual(session.breaksCompleted, 1)
+        XCTAssertEqual(session.focusSeconds, 0)
+        XCTAssertEqual(session.restSeconds, 0)
+    }
+
+    func testChangingDurationsUpdatesPersistedSessionEngine() {
+        var session = SessionEngine(focusLimit: 10, breakDuration: 5)
+        session.start()
+        session.setDurations(focusLimit: 20, breakDuration: 7)
+        _ = session.tick(seconds: 10, looking: true)
+        XCTAssertEqual(session.phase, .focusing)
+        _ = session.tick(seconds: 10, looking: true)
+        XCTAssertEqual(session.phase, .breakRequired)
+    }
+
+    func testFreeTrialIsNotAdvertisedWhenEligibilityCannotBeConfirmed() {
+        XCTAssertFalse(IntroductoryOfferPolicy.shouldAdvertiseFreeTrial(accountEligible: false, hasFreeTrialOffer: true))
+        XCTAssertFalse(IntroductoryOfferPolicy.shouldAdvertiseFreeTrial(accountEligible: true, hasFreeTrialOffer: false))
     }
 
     func testUnknownCameraAndInvalidTicksDoNotAdvanceFocus() {
@@ -51,6 +180,15 @@ final class SessionCoreTests: XCTestCase {
         let restored = try JSONDecoder().decode(SessionEngine.self, from: JSONEncoder().encode(session))
         XCTAssertEqual(restored.phase, .focusing)
         XCTAssertEqual(restored.focusSeconds, 4)
+    }
+
+    func testSessionCheckpointFromPreviousVersionDecodesWithNewStateDefaults() throws {
+        let previousVersionJSON = #"{"phase":"focusing","focusSeconds":42,"restSeconds":0,"breaksCompleted":1,"strikes":0,"breakExtension":0,"lookRun":0,"awayRun":0,"settleRemaining":0,"lookSincePenalty":0,"glanceCounted":false,"prolongedLookHandled":false,"focusLimit":100,"breakDuration":30}"#.data(using: .utf8)!
+        let restored = try JSONDecoder().decode(SessionEngine.self, from: previousVersionJSON)
+        XCTAssertEqual(restored.phase, .focusing)
+        XCTAssertEqual(restored.focusSeconds, 42)
+        XCTAssertEqual(restored.breaksCompleted, 1)
+        XCTAssertEqual(restored.tick(looking: true), .screen)
     }
 
     func testReportIntervalSplitsAtMidnightAndMergesExistingDay() {

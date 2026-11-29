@@ -102,7 +102,7 @@ struct MainView: View {
                 Label("Look away from the screen for your break to count.", systemImage: "eye.slash")
                     .font(.subheadline).multilineTextAlignment(.center).padding(.horizontal)
             } else if model.phase == .focusing {
-                Label("Keep the app open and camera available for attention tracking.", systemImage: "camera")
+                Label("Keep ScreenPrecise open and the camera available for attention tracking.", systemImage: "camera")
                     .font(.subheadline).multilineTextAlignment(.center).padding(.horizontal)
             } else {
                 Text("Start a focus session when you are ready.").foregroundStyle(.secondary)
@@ -133,7 +133,7 @@ struct MainView: View {
                 #endif
             }.padding().frame(maxWidth: .infinity, alignment: .leading)
                 .background(.quaternary.opacity(0.25), in: RoundedRectangle(cornerRadius: 16))
-            if model.cameraEnabled && (model.cameraState.localizedCaseInsensitiveContains("unavailable") || model.cameraState.localizedCaseInsensitiveContains("permission") || model.cameraState.localizedCaseInsensitiveContains("declined")) {
+            if model.cameraEnabled && model.isRunning && model.camera.freshLooking() == nil {
                 Label(model.cameraState, systemImage: "exclamationmark.triangle.fill")
                     .font(.caption).foregroundStyle(.orange).frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -197,6 +197,7 @@ struct ReportsView: View {
                         if let terms = model.purchaseTerms { Text(terms).font(.caption).foregroundStyle(.secondary) }
                         else if let unavailable = model.purchaseUnavailableMessage { Text(unavailable).font(.caption).foregroundStyle(.secondary) }
                         else if model.isLoadingProduct { ProgressView("Loading subscription…").font(.caption) }
+                        else { Text("Subscription details are unavailable. Free features remain usable.").font(.caption).foregroundStyle(.secondary) }
                         if !model.isPro {
                             Button(model.purchaseButtonTitle) { Task { await model.purchasePro() } }
                                 .buttonStyle(.borderedProminent).disabled(model.product == nil || model.isLoadingPurchase)
@@ -271,6 +272,7 @@ struct SettingsView: View {
                 Section("ScreenPrecise Pro") {
                     Label(model.isPro ? "Pro is active" : "Annual subscription", systemImage: model.isPro ? "checkmark.seal.fill" : "sparkles")
                     if let terms = model.purchaseTerms { Text(terms).font(.subheadline) }
+                    else if model.isLoadingProduct { ProgressView("Loading subscription…") }
                     if let status = model.subscriptionStatusMessage { Text(status).font(.subheadline).foregroundStyle(.secondary) }
                     if let unavailable = model.purchaseUnavailableMessage { Text(unavailable).font(.subheadline).foregroundStyle(.secondary) }
                     if !model.isPro {

@@ -51,7 +51,7 @@ public struct ProEntitlementRecord: Equatable {
 
 public enum ProEntitlementPolicy {
     public static let legacyProductID = "com.screenprecise.app.pro"
-    public static let annualProductID = "com.screenprecise.app.pro.yearly"
+    public static let annualProductID = "com.screenprecise.premium.yearly"
 
     /// Legacy one-time purchases remain permanent. Annual access lasts through its verified expiration,
     /// even if auto-renewal has been canceled; revoked or unverified transactions never grant access.
@@ -76,7 +76,7 @@ public enum IntroductoryOfferPolicy {
 public struct DailyReportLedger {
     public private(set) var reports: [DailyReport]
     private let calendar: Calendar
-    private let historyLimit: Int
+    private var historyLimit: Int
     public init(reports: [DailyReport] = [], calendar: Calendar = .current, historyLimit: Int = 90) {
         self.reports = reports; self.calendar = calendar; self.historyLimit = max(1, historyLimit); normalize()
     }
@@ -109,6 +109,10 @@ public struct DailyReportLedger {
         else { reports.append(DailyReport(day: key, breaksCompleted: 1)) }
         normalize()
     }
+    public mutating func setHistoryLimit(_ value: Int) {
+        historyLimit = max(1, value)
+        normalize()
+    }
     private mutating func normalize() { reports = Array(reports.sorted { $0.day > $1.day }.prefix(historyLimit)) }
     private static func dayKey(_ date: Date, calendar: Calendar) -> String {
         let parts = calendar.dateComponents([.year, .month, .day], from: date)
@@ -128,61 +132,202 @@ public struct SessionEngine: Codable {
     private var awayRun: TimeInterval = 0
     private var settleRemaining: TimeInterval = 0
     private var lookSincePenalty: TimeInterval = 0
+    private var lookSincePenaltyAtLastPenalty: TimeInterval = 0
     private var glanceCounted = false
     private var prolongedLookHandled = false
+    private var awayResetDone = false
+    private var awayLookConfirm: TimeInterval = 0
+    private var awayResetEventPending = false
+    private var isCountingPostAwayFocus = false
     public var focusLimit: TimeInterval
     public var breakDuration: TimeInterval
     public init(focusLimit: TimeInterval = 7_200, breakDuration: TimeInterval = 600) {
         self.focusLimit = max(1, focusLimit); self.breakDuration = max(1, breakDuration)
+    }
+    private enum CodingKeys: String, CodingKey {
+        case phase, focusSeconds, restSeconds, breaksCompleted, strikes, breakExtension
+        case lookRun, awayRun, settleRemaining, lookSincePenalty, lookSincePenaltyAtLastPenalty
+        case glanceCounted, prolongedLookHandled, awayResetDone, awayLookConfirm, awayResetEventPending
+        case focusLimit, breakDuration, isCountingPostAwayFocus
+    }
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        phase = try values.decodeIfPresent(SessionPhase.self, forKey: .phase) ?? .stopped
+        focusSeconds = try values.decodeIfPresent(TimeInterval.self, forKey: .focusSeconds) ?? 0
+        restSeconds = try values.decodeIfPresent(TimeInterval.self, forKey: .restSeconds) ?? 0
+        breaksCompleted = try values.decodeIfPresent(Int.self, forKey: .breaksCompleted) ?? 0
+        strikes = try values.decodeIfPresent(Int.self, forKey: .strikes) ?? 0
+        breakExtension = try values.decodeIfPresent(TimeInterval.self, forKey: .breakExtension) ?? 0
+        lookRun = try values.decodeIfPresent(TimeInterval.self, forKey: .lookRun) ?? 0
+        awayRun = try values.decodeIfPresent(TimeInterval.self, forKey: .awayRun) ?? 0
+        settleRemaining = try values.decodeIfPresent(TimeInterval.self, forKey: .settleRemaining) ?? 0
+        lookSincePenalty = try values.decodeIfPresent(TimeInterval.self, forKey: .lookSincePenalty) ?? 0
+        lookSincePenaltyAtLastPenalty = try values.decodeIfPresent(TimeInterval.self, forKey: .lookSincePenaltyAtLastPenalty) ?? 0
+        glanceCounted = try values.decodeIfPresent(Bool.self, forKey: .glanceCounted) ?? false
+        prolongedLookHandled = try values.decodeIfPresent(Bool.self, forKey: .prolongedLookHandled) ?? false
+        awayResetDone = try values.decodeIfPresent(Bool.self, forKey: .awayResetDone) ?? false
+        awayLookConfirm = try values.decodeIfPresent(TimeInterval.self, forKey: .awayLookConfirm) ?? 0
+        awayResetEventPending = try values.decodeIfPresent(Bool.self, forKey: .awayResetEventPending) ?? false
+        isCountingPostAwayFocus = try values.decodeIfPresent(Bool.self, forKey: .isCountingPostAwayFocus) ?? false
+        focusLimit = max(1, try values.decodeIfPresent(TimeInterval.self, forKey: .focusLimit) ?? 7_200)
+        breakDuration = max(1, try values.decodeIfPresent(TimeInterval.self, forKey: .breakDuration) ?? 600)
     }
     public mutating func start() { phase = SessionPhase.focusing }
     public mutating func stop() { phase = .stopped }
     public mutating func reset() {
         focusSeconds = 0; restSeconds = 0; breaksCompleted = 0; strikes = 0; breakExtension = 0
         lookRun = 0; awayRun = 0; settleRemaining = 0; lookSincePenalty = 0
+        lookSincePenaltyAtLastPenalty = 0
+        awayResetDone = false; awayLookConfirm = 0
+        awayResetEventPending = false
+        isCountingPostAwayFocus = false
         glanceCounted = false; prolongedLookHandled = false; phase = .focusing
     }
     /// Unknown camera time never counts as focus or break time.
     @discardableResult public mutating func tick(seconds raw: TimeInterval = 1, looking: Bool?) -> ActivityKind {
         guard raw.isFinite else { return .untracked }
-        let seconds = min(max(0, raw), 10)
+        let seconds = max(0, raw)
         guard phase != .stopped else { return .untracked }
         guard let looking else { return .untracked }
         if phase == .focusing {
             if looking {
-                focusSeconds += seconds; awayRun = 0
-                if focusSeconds >= focusLimit { phase = .breakRequired; restSeconds = 0; lookRun = 0 }
+                awayLookConfirm += seconds
+                if awayResetDone && awayLookConfirm >= 0.35 { isCountingPostAwayFocus = true }
+                if awayLookConfirm >= 0.35 && !awayResetDone {
+                    awayRun = 0
+                    awayResetEventPending = false
+                }
+                focusSeconds += seconds
+                if focusSeconds >= focusLimit {
+                    phase = .breakRequired; restSeconds = 0; lookRun = 0
+                    awayResetDone = false; isCountingPostAwayFocus = false; awayRun = 0
+                }
                 return .screen
+            }
+            awayLookConfirm = 0
+            if awayResetDone {
+                if isCountingPostAwayFocus { focusSeconds = 0; isCountingPostAwayFocus = false }
+                return .away
             }
             awayRun += seconds
             if awayRun >= breakDuration {
-                focusSeconds = 0; awayRun = 0; breaksCompleted += 1
+                let extraAway = awayRun - breakDuration
+                focusSeconds = 0; awayRun = extraAway; breaksCompleted += 1; awayResetEventPending = true
+                awayResetDone = true
+                isCountingPostAwayFocus = false
                 return .breakTime
             }
             return .away
         }
         guard phase == .breakRequired || phase == .resting else { return .untracked }
+        if phase == .breakRequired, looking == false {
+            let wasInterruptedByLooking = lookRun > 0
+            phase = .resting; lookRun = 0; glanceCounted = false; prolongedLookHandled = false
+            if wasInterruptedByLooking && settleRemaining <= 0 { settleRemaining = 10 }
+            let settling = min(settleRemaining, seconds)
+            settleRemaining -= settling
+            let countable = seconds - settling
+            awayRun += countable; restSeconds += countable
+            if restSeconds >= breakDuration + breakExtension {
+                let extraAway = max(0, restSeconds - (breakDuration + breakExtension))
+                completeRequiredBreak()
+                if extraAway > 0 { focusSeconds += extraAway }
+                return .breakTime
+            }
+            return .away
+        }
         if looking {
             phase = .breakRequired; lookRun += seconds; lookSincePenalty += seconds; awayRun = 0
-            if lookRun >= 3 {
-                restSeconds = 0; settleRemaining = 10; strikes = 0; prolongedLookHandled = true
-            } else if lookRun >= 1 && !glanceCounted {
+            if lookRun >= 3 && !prolongedLookHandled {
+                restSeconds = 0; settleRemaining = 0; strikes = 0; prolongedLookHandled = true
+                return .screen
+            }
+            if lookRun >= 1 && !glanceCounted {
                 strikes += 1; glanceCounted = true
-                if strikes >= 3 { breakExtension += 2 * lookSincePenalty; lookSincePenalty = 0; strikes = 0 }
+                if strikes >= 3 {
+                    breakExtension += 2 * max(0, lookSincePenalty - lookSincePenaltyAtLastPenalty)
+                    lookSincePenaltyAtLastPenalty = lookSincePenalty
+                    restSeconds = 0; settleRemaining = 10; awayRun = 0; strikes = 0
+                } else if strikes == 2 {
+                    restSeconds = 0; settleRemaining = 10; awayRun = 0
+                }
             }
             return .screen
         }
         let justLooked = lookRun > 0
         if justLooked && !prolongedLookHandled { settleRemaining = 10 }
         lookRun = 0; glanceCounted = false; prolongedLookHandled = false; phase = SessionPhase.resting
-        if settleRemaining > 0 { settleRemaining = max(0, settleRemaining - seconds); return .away }
+        if settleRemaining > 0 {
+            let settling = min(settleRemaining, seconds)
+            settleRemaining -= settling
+            if settleRemaining > 0 { return .away }
+            let countable = seconds - settling
+            awayRun += countable; restSeconds += countable
+            if restSeconds >= breakDuration + breakExtension {
+                let extraAway = max(0, restSeconds - (breakDuration + breakExtension))
+                completeRequiredBreak()
+                if extraAway > 0 { focusSeconds += extraAway }
+                return .breakTime
+            }
+            return .away
+        }
         awayRun += seconds; restSeconds += seconds
         if restSeconds >= breakDuration + breakExtension {
-            phase = .focusing; focusSeconds = 0; restSeconds = 0; breakExtension = 0; awayRun = 0; strikes = 0; lookSincePenalty = 0; lookRun = 0; settleRemaining = 0; glanceCounted = false; prolongedLookHandled = false
-            breaksCompleted += 1
+            let extraAway = max(0, restSeconds - (breakDuration + breakExtension))
+            completeRequiredBreak()
+            if extraAway > 0 { focusSeconds += extraAway }
             return .breakTime
         }
         return .breakTime
+    }
+    public mutating func takeAwayResetEvent() -> Bool {
+        let pending = awayResetEventPending
+        awayResetEventPending = false
+        return pending
+    }
+    public mutating func recordUntrackedInterval(_ seconds: TimeInterval) {
+        guard phase != .stopped, seconds.isFinite, seconds > 0 else { return }
+        let oldPhase = phase
+        guard phase == .focusing || phase == .breakRequired || phase == .resting else { return }
+        if oldPhase == .focusing, awayResetDone, isCountingPostAwayFocus {
+            focusSeconds = 0; isCountingPostAwayFocus = false
+            return
+        }
+        if oldPhase == .breakRequired || oldPhase == .resting {
+            let required = breakDuration + breakExtension
+            if seconds >= required {
+                completeRequiredBreak()
+                focusSeconds = max(0, seconds - required)
+                awayResetEventPending = false
+            }
+            return
+        }
+        if awayResetDone { return }
+        awayRun += seconds
+        if focusSeconds >= focusLimit, awayRun >= breakDuration {
+            completeRequiredBreak()
+            awayResetEventPending = false
+        } else if awayRun >= breakDuration && !awayResetDone {
+            let extraAway = awayRun - breakDuration
+            focusSeconds = 0; awayRun = extraAway; breaksCompleted += 1; awayResetDone = true; awayResetEventPending = true
+            isCountingPostAwayFocus = false
+        }
+    }
+    public mutating func setDurations(focusLimit: TimeInterval, breakDuration: TimeInterval) {
+        self.focusLimit = max(1, focusLimit)
+        self.breakDuration = max(1, breakDuration)
+    }
+    public mutating func recordRequiredBreakCompletedDuringInterruption() {
+        guard phase == .breakRequired || phase == .resting else { return }
+        completeRequiredBreak()
+    }
+    private mutating func completeRequiredBreak() {
+        phase = .focusing; focusSeconds = 0; restSeconds = 0; breakExtension = 0; awayRun = 0
+        strikes = 0; lookSincePenalty = 0; lookSincePenaltyAtLastPenalty = 0; lookRun = 0
+        settleRemaining = 0; glanceCounted = false; prolongedLookHandled = false
+        awayResetDone = false; awayLookConfirm = 0; isCountingPostAwayFocus = false
+        awayResetEventPending = false
+        breaksCompleted += 1
     }
 }
 public enum DurationText {

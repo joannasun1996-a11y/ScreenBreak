@@ -49,7 +49,7 @@
           "localizations" : [
             { "description" : "One year of ScreenPrecise Pro report history and features.", "displayName" : "ScreenPrecise Pro Annual", "locale" : "en_US" }
           ],
-          "productID" : "com.screenprecise.app.pro.yearly",
+          "productID" : "com.screenprecise.premium.yearly",
           "recurringSubscriptionPeriod" : "P1Y",
           "referenceName" : "ScreenPrecise Pro Annual",
           "subscriptionGroupID" : "5F1D0001",

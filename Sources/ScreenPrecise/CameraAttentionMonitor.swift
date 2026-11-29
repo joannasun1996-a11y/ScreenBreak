@@ -18,6 +18,7 @@ import Foundation
     private let queue = DispatchQueue(label: "com.screenprecise.camera")
     private var configured = false
     private var wantsCamera = false
+    private var startGeneration = 0
     private var recoveryTask: Task<Void, Never>?
     private var notificationTokens: [NSObjectProtocol] = []
     private var lastResultAt = Date.distantPast
@@ -33,6 +34,7 @@ import Foundation
                 guard let self else { return }
                 self.isRunning = false; self.looking = nil; self.lastFrameAt = nil
                 self.status = "Camera temporarily unavailable"
+                self.scheduleRecovery()
             }
         })
         notificationTokens.append(center.addObserver(forName: AVCaptureSession.interruptionEndedNotification, object: session, queue: .main) { [weak self] _ in
@@ -47,6 +49,8 @@ import Foundation
 
     func start() async {
         wantsCamera = true
+        startGeneration += 1
+        let generation = startGeneration
         guard !isRunning else { return }
         switch AVCaptureDevice.authorizationStatus(for: .video) {
         case .authorized: break
@@ -69,16 +73,22 @@ import Foundation
                     continuation.resume(returning: sessionBox.value.isRunning)
                 }
             }
+            guard wantsCamera, generation == startGeneration else {
+                if didStart { queue.async { sessionBox.value.stopRunning() } }
+                return
+            }
             isRunning = didStart
-            if didStart { status = "Waiting for a fresh camera frame…" }
+            if didStart { status = "Waiting for a fresh camera frame…"; scheduleStaleFrameCheck(generation: generation) }
             else { handleCameraFailure("Camera could not start. Retrying…") }
         } catch {
             status = "Camera unavailable: \(error.localizedDescription)"; looking = nil; lastFrameAt = nil
+            scheduleRecovery()
         }
     }
 
     func stop() {
         wantsCamera = false
+        startGeneration += 1
         recoveryTask?.cancel(); recoveryTask = nil
         let sessionBox = self.sessionBox
         queue.async { sessionBox.value.stopRunning() }
@@ -86,9 +96,14 @@ import Foundation
     }
 
     private func handleCameraFailure(_ message: String) {
+        guard wantsCamera else { return }
         let sessionBox = self.sessionBox
         queue.async { sessionBox.value.stopRunning() }
         isRunning = false; looking = nil; lastFrameAt = nil; status = message
+        scheduleRecovery()
+    }
+
+    private func scheduleRecovery() {
         guard wantsCamera else { return }
         recoveryTask?.cancel()
         recoveryTask = Task { [weak self] in
@@ -98,22 +113,39 @@ import Foundation
         }
     }
 
-    private func configure() throws {
-        session.beginConfiguration()
-        session.sessionPreset = .medium
-        guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .front)
-                ?? AVCaptureDevice.default(for: .video) else {
-            session.commitConfiguration(); throw CameraError.noCamera
+    private func scheduleStaleFrameCheck(generation: Int) {
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            guard let self, !Task.isCancelled, self.wantsCamera,
+                  self.startGeneration == generation, self.isRunning,
+                  self.freshLooking() == nil else { return }
+            self.handleCameraFailure("No fresh camera frames. Reconnecting…")
         }
-        let input = try AVCaptureDeviceInput(device: device)
-        guard session.canAddInput(input) else { session.commitConfiguration(); throw CameraError.configuration }
-        session.addInput(input)
-        let output = AVCaptureVideoDataOutput()
-        output.alwaysDiscardsLateVideoFrames = true
-        output.setSampleBufferDelegate(self, queue: queue)
-        guard session.canAddOutput(output) else { session.commitConfiguration(); throw CameraError.configuration }
-        session.addOutput(output)
-        session.commitConfiguration(); configured = true
+    }
+
+    private func configure() throws {
+        try queue.sync {
+            session.beginConfiguration()
+            session.sessionPreset = .medium
+            guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .front)
+                    ?? AVCaptureDevice.default(for: .video) else {
+                session.commitConfiguration(); throw CameraError.noCamera
+            }
+            do {
+                let input = try AVCaptureDeviceInput(device: device)
+                guard session.canAddInput(input) else { session.commitConfiguration(); throw CameraError.configuration }
+                session.addInput(input)
+                let output = AVCaptureVideoDataOutput()
+                output.alwaysDiscardsLateVideoFrames = true
+                output.setSampleBufferDelegate(self, queue: queue)
+                guard session.canAddOutput(output) else { session.commitConfiguration(); throw CameraError.configuration }
+                session.addOutput(output)
+                session.commitConfiguration(); configured = true
+            } catch {
+                session.commitConfiguration()
+                throw error
+            }
+        }
     }
 
     func freshLooking(at date: Date = .now) -> Bool? {
@@ -177,7 +209,11 @@ extension CameraAttentionMonitor: AVCaptureVideoDataOutputSampleBufferDelegate {
                 }
             }
         } catch {
-            Task { @MainActor [weak self] in self?.looking = nil }
+            Task { @MainActor [weak self] in
+                self?.looking = nil
+                self?.lastFrameAt = nil
+                self?.handleCameraFailure("Camera frame could not be analyzed. Retrying…")
+            }
         }
     }
 }

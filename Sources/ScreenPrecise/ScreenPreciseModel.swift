@@ -10,8 +10,8 @@ import ServiceManagement
 @MainActor final class ScreenPreciseModel: ObservableObject {
     static let legacyProductID = ProEntitlementPolicy.legacyProductID
     static let productID = ProEntitlementPolicy.annualProductID
-    @Published var focusMinutes: Int { didSet { UserDefaults.standard.set(focusMinutes, forKey: "focusMinutes") } }
-    @Published var breakMinutes: Int { didSet { UserDefaults.standard.set(breakMinutes, forKey: "breakMinutes") } }
+    @Published var focusMinutes: Int { didSet { UserDefaults.standard.set(focusMinutes, forKey: "focusMinutes"); if sessionInitialized { session.setDurations(focusLimit: TimeInterval(focusMinutes * 60), breakDuration: TimeInterval(breakMinutes * 60)) } } }
+    @Published var breakMinutes: Int { didSet { UserDefaults.standard.set(breakMinutes, forKey: "breakMinutes"); if sessionInitialized { session.setDurations(focusLimit: TimeInterval(focusMinutes * 60), breakDuration: TimeInterval(breakMinutes * 60)) } } }
     @Published var reports: [DailyReport] = []
     @Published var phase: SessionPhase = .stopped
     @Published var focusSeconds: TimeInterval = 0
@@ -35,30 +35,44 @@ import ServiceManagement
     private var timer: Timer?
     private var transactionTask: Task<Void, Never>?
     private var session = SessionEngine()
+    private var sessionInitialized = false
     private var ledger: DailyReportLedger
     private var lastTick = Date.now
+    private var isBackgrounded = false
+    private var didRestoreSession = false
+    #if os(iOS)
+    private var didEnterBackgroundAt: Date?
+    #endif
 
     init() {
         let defaults = UserDefaults.standard
-        focusMinutes = defaults.object(forKey: "focusMinutes") as? Int ?? 120
-        breakMinutes = defaults.object(forKey: "breakMinutes") as? Int ?? 10
+        focusMinutes = Self.validatedMinutes(defaults.object(forKey: "focusMinutes") as? Int, default: 120, range: 1...480)
+        breakMinutes = Self.validatedMinutes(defaults.object(forKey: "breakMinutes") as? Int, default: 10, range: 1...120)
         cameraEnabled = defaults.object(forKey: "cameraEnabled") as? Bool ?? true
         ledger = DailyReportLedger(reports: Self.loadReports())
+        ledger.setHistoryLimit(90)
         reports = ledger.reports
         session = SessionEngine(focusLimit: TimeInterval(focusMinutes * 60), breakDuration: TimeInterval(breakMinutes * 60))
+        sessionInitialized = true
         if let data = defaults.data(forKey: "activeSession"),
            let restored = try? JSONDecoder().decode(SessionEngine.self, from: data), restored.phase != .stopped {
+            didRestoreSession = true
             session = restored
+            session.setDurations(focusLimit: TimeInterval(focusMinutes * 60), breakDuration: TimeInterval(breakMinutes * 60))
             let checkpoint = defaults.object(forKey: "sessionCheckpoint") as? Date ?? .now
-            ledger.record(.untracked, from: checkpoint, to: .now)
+            let now = Date.now
+            ledger.record(.untracked, from: checkpoint, to: now)
+            session.recordUntrackedInterval(now.timeIntervalSince(checkpoint))
             reports = ledger.reports
             phase = session.phase; focusSeconds = session.focusSeconds; breakSeconds = session.restSeconds
             breaksCompleted = session.breaksCompleted
-            lastTick = .now
+            lastTick = now
+            defaults.set(try? JSONEncoder().encode(session), forKey: "activeSession")
             scheduleTimer()
             if cameraEnabled { Task { await camera.start() } }
             persistReport()
         }
+        sessionInitialized = true
         #if os(macOS)
         launchAtLogin = SMAppService.mainApp.status == .enabled
         #endif
@@ -67,7 +81,10 @@ import ServiceManagement
     }
 
     deinit { timer?.invalidate(); transactionTask?.cancel() }
-    var requiredBreak: TimeInterval { TimeInterval(breakMinutes * 60) + session.breakExtension }
+    private static func validatedMinutes(_ value: Int?, default fallback: Int, range: ClosedRange<Int>) -> Int {
+        guard let value, range.contains(value) else { return fallback }
+        return value
+    }
     var cameraState: String { camera.status }
     var isRunning: Bool { phase != .stopped }
     var purchaseTerms: String? {
@@ -88,6 +105,7 @@ import ServiceManagement
         }
         return "Subscribe · \(priceAndPeriod)"
     }
+    var requiredBreak: TimeInterval { TimeInterval(breakMinutes * 60) + session.breakExtension }
 
     private static func periodText(_ period: Product.SubscriptionPeriod) -> String {
         let unit: String
@@ -103,8 +121,15 @@ import ServiceManagement
 
     func start() {
         guard phase == .stopped else { return }
-        session.focusLimit = TimeInterval(focusMinutes * 60)
-        session.breakDuration = TimeInterval(breakMinutes * 60)
+        if didRestoreSession {
+            didRestoreSession = false
+            lastTick = .now
+            if cameraEnabled { Task { await camera.start() } }
+            saveSessionCheckpoint()
+            return
+        }
+        session.setDurations(focusLimit: TimeInterval(focusMinutes * 60), breakDuration: TimeInterval(breakMinutes * 60))
+        UserDefaults.standard.removeObject(forKey: "activeSession")
         session.start(); phase = session.phase; lastTick = .now
         scheduleTimer()
         if cameraEnabled { Task { await camera.start() } }
@@ -116,8 +141,42 @@ import ServiceManagement
             Task { @MainActor in self?.tick() }
         }
     }
+    private func recordCompletedBreak(at date: Date? = nil, count: Int = 1) {
+        guard count > 0 else { return }
+        for _ in 0..<count { ledger.recordCompletedBreak(at: date ?? .now) }
+        reports = ledger.reports
+        message = "Break complete. Your focus timer has reset."
+    }
+    private func recordUntrackedInterval(from start: Date, to end: Date, restoreRequiredBreak: Bool = false) {
+        guard end > start else { return }
+        let wasRequiredBreak = phase == .breakRequired || phase == .resting
+        let previousBreakCount = session.breaksCompleted
+        ledger.record(.untracked, from: start, to: end)
+        session.recordUntrackedInterval(end.timeIntervalSince(start))
+        let automaticAwayReset = session.takeAwayResetEvent()
+        let completed = session.breaksCompleted - previousBreakCount
+        if completed > 0 {
+            if automaticAwayReset {
+                recordCompletedBreak(at: end, count: completed)
+            } else {
+                recordCompletedBreak(at: end, count: completed)
+            }
+        } else if restoreRequiredBreak && wasRequiredBreak,
+                  end.timeIntervalSince(start) >= requiredBreak {
+            session.recordRequiredBreakCompletedDuringInterruption()
+            phase = session.phase; focusSeconds = session.focusSeconds; breakSeconds = session.restSeconds
+            breaksCompleted = session.breaksCompleted
+            recordCompletedBreak(at: end)
+        }
+        phase = session.phase; focusSeconds = session.focusSeconds; breakSeconds = session.restSeconds
+        breaksCompleted = session.breaksCompleted
+        reports = ledger.reports
+        persistReport()
+        saveSessionCheckpoint()
+    }
     func stop() {
         timer?.invalidate(); timer = nil; session.stop(); phase = .stopped
+        isBackgrounded = false
         camera.stop(); persistReport()
         UserDefaults.standard.removeObject(forKey: "activeSession")
         UserDefaults.standard.removeObject(forKey: "sessionCheckpoint")
@@ -141,12 +200,22 @@ import ServiceManagement
         #if os(iOS)
         if state != .active {
             camera.stop()
-            if isRunning { backgroundResumeNotice = "Session paused in the background; that interval is recorded as not tracked."; persistReport(); saveSessionCheckpoint() }
+            if isRunning, !isBackgrounded {
+                isBackgrounded = true
+                didEnterBackgroundAt = .now
+                backgroundResumeNotice = "Session paused in the background; that interval is recorded as not tracked."
+                persistReport()
+                UserDefaults.standard.set(Date.now, forKey: "sessionCheckpoint")
+            }
         } else if isRunning {
             if backgroundResumeNotice != nil { backgroundResumeNotice = "Session resumed. The time while ScreenPrecise was in the background is not tracked." }
-            lastTick = UserDefaults.standard.object(forKey: "sessionCheckpoint") as? Date ?? lastTick
+            let resumeAt = Date.now
+            let gapStart = didEnterBackgroundAt ?? (UserDefaults.standard.object(forKey: "sessionCheckpoint") as? Date ?? lastTick)
+            if resumeAt > gapStart { recordUntrackedInterval(from: gapStart, to: resumeAt, restoreRequiredBreak: phase == .breakRequired || phase == .resting) }
+            didEnterBackgroundAt = nil
+            isBackgrounded = false
+            lastTick = resumeAt
             if cameraEnabled { Task { await camera.start() } }
-            tick()
         }
         #endif
     }
@@ -159,20 +228,23 @@ import ServiceManagement
         guard isRunning else { return }
         if elapsed <= 0 { return }
         if elapsed > 5 {
-            ledger.record(.untracked, from: start, to: now)
-            reports = ledger.reports
-            persistReport(); saveSessionCheckpoint()
+            let shouldRestoreBreak = phase == .breakRequired || phase == .resting
+            recordUntrackedInterval(from: start, to: now, restoreRequiredBreak: shouldRestoreBreak)
             return
         }
         let classification = cameraEnabled ? camera.freshLooking(at: now) : nil
         let previousBreakCount = session.breaksCompleted
         let kind = session.tick(seconds: elapsed, looking: classification)
+        let automaticAwayReset = session.takeAwayResetEvent()
         phase = session.phase; focusSeconds = session.focusSeconds; breakSeconds = session.restSeconds
         breaksCompleted = session.breaksCompleted
         ledger.record(kind, from: start, to: now)
-        if session.breaksCompleted > previousBreakCount {
+        if automaticAwayReset {
             ledger.recordCompletedBreak(at: now)
-            message = "Break complete. Your focus timer has reset."
+            reports = ledger.reports
+        } else if session.breaksCompleted > previousBreakCount {
+            let completedCount = session.breaksCompleted - previousBreakCount
+            recordCompletedBreak(at: now, count: completedCount)
         }
         reports = ledger.reports
         persistReport()
@@ -197,7 +269,9 @@ import ServiceManagement
         isLoadingProduct = true
         defer { isLoadingProduct = false }
         do {
-            let found = try await Product.products(for: [Self.productID]).first { $0.type == .autoRenewable }
+            let found = try await Product.products(for: [Self.productID]).first {
+                $0.id == Self.productID && $0.type == .autoRenewable
+            }
             product = found
             guard let found, let subscription = found.subscription else {
                 isEligibleForTrial = false
@@ -259,7 +333,12 @@ import ServiceManagement
                                                     revocationDate: transaction.revocationDate))
             }
         }
+        let wasPro = isPro
         isPro = ProEntitlementPolicy.grantsAccess(records)
+        ledger.setHistoryLimit(isPro ? 90 : 7)
+        reports = ledger.reports
+        persistReport()
+        if wasPro != isPro { UserDefaults.standard.set(isPro, forKey: "isPro") }
         await refreshSubscriptionStatus()
     }
     private func refreshSubscriptionStatus() async {
