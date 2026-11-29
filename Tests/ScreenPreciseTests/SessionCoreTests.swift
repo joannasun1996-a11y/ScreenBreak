@@ -184,7 +184,7 @@ final class SessionCoreTests: XCTestCase {
 
     func testSessionCheckpointFromPreviousVersionDecodesWithNewStateDefaults() throws {
         let previousVersionJSON = #"{"phase":"focusing","focusSeconds":42,"restSeconds":0,"breaksCompleted":1,"strikes":0,"breakExtension":0,"lookRun":0,"awayRun":0,"settleRemaining":0,"lookSincePenalty":0,"glanceCounted":false,"prolongedLookHandled":false,"focusLimit":100,"breakDuration":30}"#.data(using: .utf8)!
-        let restored = try JSONDecoder().decode(SessionEngine.self, from: previousVersionJSON)
+        var restored = try JSONDecoder().decode(SessionEngine.self, from: previousVersionJSON)
         XCTAssertEqual(restored.phase, .focusing)
         XCTAssertEqual(restored.focusSeconds, 42)
         XCTAssertEqual(restored.breaksCompleted, 1)
