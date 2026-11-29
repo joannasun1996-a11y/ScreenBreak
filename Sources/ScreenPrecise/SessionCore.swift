@@ -186,7 +186,10 @@ public struct SessionEngine: Codable {
     /// Unknown camera time never counts as focus or break time.
     @discardableResult public mutating func tick(seconds raw: TimeInterval = 1, looking: Bool?) -> ActivityKind {
         guard raw.isFinite else { return .untracked }
-        let seconds = max(0, raw)
+        // A delayed timer callback must not turn a single stale camera sample into an
+        // arbitrarily long focus or break interval. Longer gaps are handled by the
+        // app as untracked time using its wall-clock checkpoint.
+        let seconds = min(10, max(0, raw))
         guard phase != .stopped else { return .untracked }
         guard let looking else { return .untracked }
         if phase == .focusing {
@@ -231,7 +234,7 @@ public struct SessionEngine: Codable {
             if restSeconds >= breakDuration + breakExtension {
                 let extraAway = max(0, restSeconds - (breakDuration + breakExtension))
                 completeRequiredBreak()
-                if extraAway > 0 { focusSeconds += extraAway }
+                if extraAway > 0 { awayResetDone = true }
                 return .breakTime
             }
             return .away
@@ -266,7 +269,7 @@ public struct SessionEngine: Codable {
             if restSeconds >= breakDuration + breakExtension {
                 let extraAway = max(0, restSeconds - (breakDuration + breakExtension))
                 completeRequiredBreak()
-                if extraAway > 0 { focusSeconds += extraAway }
+                if extraAway > 0 { awayResetDone = true }
                 return .breakTime
             }
             return .away
@@ -275,7 +278,7 @@ public struct SessionEngine: Codable {
         if restSeconds >= breakDuration + breakExtension {
             let extraAway = max(0, restSeconds - (breakDuration + breakExtension))
             completeRequiredBreak()
-            if extraAway > 0 { focusSeconds += extraAway }
+            if extraAway > 0 { awayResetDone = true }
             return .breakTime
         }
         return .breakTime
@@ -309,7 +312,9 @@ public struct SessionEngine: Codable {
             awayResetEventPending = false
         } else if awayRun >= breakDuration && !awayResetDone {
             let extraAway = awayRun - breakDuration
-            focusSeconds = 0; awayRun = extraAway; breaksCompleted += 1; awayResetDone = true; awayResetEventPending = true
+            // Missing camera time can reset the focus streak, but cannot prove that
+            // the user completed an intentional break.
+            focusSeconds = 0; awayRun = extraAway; awayResetDone = true; awayResetEventPending = true
             isCountingPostAwayFocus = false
         }
     }

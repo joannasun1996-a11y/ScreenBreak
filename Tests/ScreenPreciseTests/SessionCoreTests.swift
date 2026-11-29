@@ -29,7 +29,8 @@ final class SessionCoreTests: XCTestCase {
         for _ in 0..<9 { _ = session.tick(looking: false) }
         XCTAssertEqual(session.restSeconds, 1)
         XCTAssertEqual(session.tick(looking: false), .breakTime)
-        XCTAssertEqual(session.restSeconds, 0)
+        // One additional second is still short of the configured three-second break.
+        XCTAssertEqual(session.restSeconds, 2)
         XCTAssertEqual(session.breaksCompleted, 0)
     }
 
