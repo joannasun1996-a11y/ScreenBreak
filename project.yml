@@ -26,7 +26,7 @@ targets:
       storeKitConfiguration: Apple/ScreenPrecise.storekit
     sources:
       - path: Sources/ScreenPrecise
-        excludes: [SessionCore.swift]
+        excludes: [SessionCore.swift, ReportFeatures.swift]
     dependencies:
       - target: ScreenPreciseCore
     info:
