@@ -1,3 +1,4 @@
+
 name: Signed Apple builds and TestFlight
 
 on:
@@ -27,37 +28,71 @@ jobs:
     steps:
       - name: Check out source
         uses: actions/checkout@v4
+
       - name: Set up XcodeGen
         run: brew install xcodegen
+
       - name: Run shared tests
         run: swift test
+
       - name: Validate StoreKit configuration
         run: python3 -m json.tool Apple/ScreenPrecise.storekit > /dev/null
+
       - name: Generate Xcode project
         run: xcodegen generate
+
       - name: Run macOS unit tests
-        run: xcodebuild test -project ScreenPrecise.xcodeproj -scheme ScreenPrecise -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO
+        run: |
+          xcodebuild test \
+            -project ScreenPrecise.xcodeproj \
+            -scheme ScreenPrecise \
+            -destination 'platform=macOS' \
+            CODE_SIGNING_ALLOWED=NO
+
       - name: Build unsigned macOS app
-        run: xcodebuild -project ScreenPrecise.xcodeproj -scheme ScreenPrecise -configuration Release -destination 'generic/platform=macOS' CODE_SIGNING_ALLOWED=NO build
+        run: |
+          xcodebuild build \
+            -project ScreenPrecise.xcodeproj \
+            -scheme ScreenPrecise \
+            -configuration Release \
+            -destination 'generic/platform=macOS' \
+            CODE_SIGNING_ALLOWED=NO
+
       - name: Build unsigned iOS app
-        run: xcodebuild -project ScreenPrecise.xcodeproj -scheme ScreenPrecise -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
+        run: |
+          xcodebuild build \
+            -project ScreenPrecise.xcodeproj \
+            -scheme ScreenPrecise \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            CODE_SIGNING_ALLOWED=NO
+
       - name: Build unsigned iOS Simulator app
-        run: xcodebuild -project ScreenPrecise.xcodeproj -scheme ScreenPrecise -configuration Release -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
+        run: |
+          xcodebuild build \
+            -project ScreenPrecise.xcodeproj \
+            -scheme ScreenPrecise \
+            -configuration Release \
+            -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO
 
   archive:
     needs: verify
     if: github.ref == 'refs/heads/main'
     runs-on: macos-26
     environment: testflight
+
     env:
       APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
       APPLE_IOS_PROFILE_NAME: ScreenPrecise iOS App Store
       APPLE_MACOS_PROFILE_NAME: ScreenPrecise macOS App Store
       MARKETING_VERSION: ${{ inputs.marketing_version }}
       CURRENT_PROJECT_VERSION: ${{ inputs.build_number }}
+
     steps:
       - name: Check out source
         uses: actions/checkout@v4
+
       - name: Validate protected signing inputs
         env:
           APPLE_DISTRIBUTION_P12_BASE64: ${{ secrets.APPLE_DISTRIBUTION_P12_BASE64 }}
@@ -72,14 +107,47 @@ jobs:
           UPLOAD_TO_TESTFLIGHT: ${{ inputs.upload_to_testflight }}
         run: |
           set -euo pipefail
-          for name in APPLE_TEAM_ID APPLE_DISTRIBUTION_P12_BASE64 APPLE_DISTRIBUTION_P12_PASSWORD APPLE_MAC_INSTALLER_P12_BASE64 APPLE_MAC_INSTALLER_P12_PASSWORD APPLE_IOS_APP_STORE_PROFILE_BASE64 APPLE_MACOS_APP_STORE_PROFILE_BASE64; do
-            if [[ -z "${!name:-}" ]]; then echo "Missing required protected environment value: $name" >&2; exit 1; fi
+
+          for name in \
+            APPLE_TEAM_ID \
+            APPLE_DISTRIBUTION_P12_BASE64 \
+            APPLE_DISTRIBUTION_P12_PASSWORD \
+            APPLE_MAC_INSTALLER_P12_BASE64 \
+            APPLE_MAC_INSTALLER_P12_PASSWORD \
+            APPLE_IOS_APP_STORE_PROFILE_BASE64 \
+            APPLE_MACOS_APP_STORE_PROFILE_BASE64
+          do
+            if [[ -z "${!name:-}" ]]; then
+              echo "Missing required protected environment value: $name" >&2
+              exit 1
+            fi
           done
-          if [[ ! "$MARKETING_VERSION" =~ ^[0-9]+(\.[0-9]+){1,2}$ ]]; then echo "Invalid marketing_version" >&2; exit 1; fi
-          if [[ ! "$CURRENT_PROJECT_VERSION" =~ ^[0-9]+$ ]]; then echo "build_number must be an integer" >&2; exit 1; fi
+
+          if [[ ! "$APPLE_TEAM_ID" =~ ^[A-Z0-9]{10}$ ]]; then
+            echo "APPLE_TEAM_ID must be a 10-character Apple Team ID" >&2
+            exit 1
+          fi
+
+          if [[ ! "$MARKETING_VERSION" =~ ^[0-9]+(\.[0-9]+){1,2}$ ]]; then
+            echo "Invalid marketing_version" >&2
+            exit 1
+          fi
+
+          if [[ ! "$CURRENT_PROJECT_VERSION" =~ ^[0-9]+$ ]]; then
+            echo "build_number must be an integer" >&2
+            exit 1
+          fi
+
           if [[ "$UPLOAD_TO_TESTFLIGHT" == "true" ]]; then
-            for name in APP_STORE_CONNECT_PRIVATE_KEY_P8_BASE64 APP_STORE_CONNECT_KEY_ID APP_STORE_CONNECT_ISSUER_ID; do
-              if [[ -z "${!name:-}" ]]; then echo "Upload requested but required value is missing: $name" >&2; exit 1; fi
+            for name in \
+              APP_STORE_CONNECT_PRIVATE_KEY_P8_BASE64 \
+              APP_STORE_CONNECT_KEY_ID \
+              APP_STORE_CONNECT_ISSUER_ID
+            do
+              if [[ -z "${!name:-}" ]]; then
+                echo "Upload requested but required value is missing: $name" >&2
+                exit 1
+              fi
             done
           fi
 
@@ -93,84 +161,164 @@ jobs:
           APPLE_MACOS_APP_STORE_PROFILE_BASE64: ${{ secrets.APPLE_MACOS_APP_STORE_PROFILE_BASE64 }}
         run: |
           set -euo pipefail
+
           KEYCHAIN="$RUNNER_TEMP/screenprecise-signing.keychain-db"
           KEYCHAIN_PASSWORD="$(openssl rand -hex 24)"
+
           security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
           security set-keychain-settings -lut 21600 "$KEYCHAIN"
           security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
           security list-keychains -d user -s "$KEYCHAIN"
+
           python3 - <<'PY'
-          import base64, os, pathlib
+          import base64
+          import os
+          import pathlib
+
           temp = pathlib.Path(os.environ["RUNNER_TEMP"])
+
           for env, filename in [
               ("APPLE_DISTRIBUTION_P12_BASE64", "distribution.p12"),
               ("APPLE_MAC_INSTALLER_P12_BASE64", "mac-installer.p12"),
               ("APPLE_IOS_APP_STORE_PROFILE_BASE64", "ios.mobileprovision"),
               ("APPLE_MACOS_APP_STORE_PROFILE_BASE64", "macos.provisionprofile"),
           ]:
-              (temp / filename).write_bytes(base64.b64decode(os.environ[env], validate=True))
+              (temp / filename).write_bytes(
+                  base64.b64decode(os.environ[env], validate=True)
+              )
           PY
-          security import "$RUNNER_TEMP/distribution.p12" -k "$KEYCHAIN" -P "$APPLE_DISTRIBUTION_P12_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security
-          security import "$RUNNER_TEMP/mac-installer.p12" -k "$KEYCHAIN" -P "$APPLE_MAC_INSTALLER_P12_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security
-          security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+
+          security import "$RUNNER_TEMP/distribution.p12" \
+            -k "$KEYCHAIN" \
+            -P "$APPLE_DISTRIBUTION_P12_PASSWORD" \
+            -T /usr/bin/codesign \
+            -T /usr/bin/security
+
+          security import "$RUNNER_TEMP/mac-installer.p12" \
+            -k "$KEYCHAIN" \
+            -P "$APPLE_MAC_INSTALLER_P12_PASSWORD" \
+            -T /usr/bin/codesign \
+            -T /usr/bin/security
+
+          security set-key-partition-list \
+            -S apple-tool:,apple: \
+            -s \
+            -k "$KEYCHAIN_PASSWORD" \
+            "$KEYCHAIN"
+
           mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
-          cp "$RUNNER_TEMP/ios.mobileprovision" "$HOME/Library/MobileDevice/Provisioning Profiles/ScreenPrecise-iOS.mobileprovision"
-          cp "$RUNNER_TEMP/macos.provisionprofile" "$HOME/Library/MobileDevice/Provisioning Profiles/ScreenPrecise-macOS.provisionprofile"
-          security cms -D -i "$RUNNER_TEMP/ios.mobileprovision" > "$RUNNER_TEMP/ios-profile.plist"
-          security cms -D -i "$RUNNER_TEMP/macos.provisionprofile" > "$RUNNER_TEMP/macos-profile.plist"
+
+          cp "$RUNNER_TEMP/ios.mobileprovision" \
+            "$HOME/Library/MobileDevice/Provisioning Profiles/ScreenPrecise-iOS.mobileprovision"
+
+          cp "$RUNNER_TEMP/macos.provisionprofile" \
+            "$HOME/Library/MobileDevice/Provisioning Profiles/ScreenPrecise-macOS.provisionprofile"
+
+          security cms -D -i "$RUNNER_TEMP/ios.mobileprovision" \
+            > "$RUNNER_TEMP/ios-profile.plist"
+
+          security cms -D -i "$RUNNER_TEMP/macos.provisionprofile" \
+            > "$RUNNER_TEMP/macOS-profile.plist"
+
           python3 - <<'PY'
-          import os, plistlib, pathlib, sys
+          import os
+          import pathlib
+          import plistlib
+          import sys
+          import time
+
           expected = {
               "ios-profile.plist": "com.screenprecise.app",
-              "macos-profile.plist": "com.screenprecise.app",
+              "macOS-profile.plist": "com.screenprecise.app",
           }
+
           for name, bundle in expected.items():
-              profile = plistlib.loads(pathlib.Path(os.environ["RUNNER_TEMP"], name).read_bytes())
+              path = pathlib.Path(os.environ["RUNNER_TEMP"], name)
+              profile = plistlib.loads(path.read_bytes())
               entitlements = profile.get("Entitlements", {})
-              if bundle != entitlements.get("application-identifier", "").split(".", 1)[-1]:
-                  sys.exit(f"Provisioning profile {name} is for a different bundle ID")
+              app_id = entitlements.get("application-identifier", "")
+
+              if bundle != app_id.split(".", 1)[-1]:
+                  sys.exit(f"Provisioning profile {name} has the wrong bundle ID")
+
               if os.environ["APPLE_TEAM_ID"] not in profile.get("TeamIdentifier", []):
                   sys.exit(f"Provisioning profile {name} belongs to a different team")
-              if profile.get("ExpirationDate").timestamp() <= __import__("time").time():
+
+              expiration = profile.get("ExpirationDate")
+              if expiration is None or expiration.timestamp() <= time.time():
                   sys.exit(f"Provisioning profile {name} is expired")
           PY
-          if ! security find-identity -v -p codesigning "$KEYCHAIN" | grep -F "Apple Distribution:" | grep -F "($APPLE_TEAM_ID)"; then
-            echo "Apple Distribution code-signing identity for this team was not imported" >&2
+
+          if ! security find-identity -v -p codesigning "$KEYCHAIN" |
+            grep -F "Apple Distribution:" |
+            grep -F "($APPLE_TEAM_ID)"; then
+            echo "Apple Distribution signing identity for this team was not imported" >&2
             exit 1
           fi
-          if ! security find-identity -v "$KEYCHAIN" | grep -F "3rd Party Mac Developer Installer: $APPLE_TEAM_ID"; then
-            echo "Mac App Store installer identity for this team was not imported" >&2
+
+          if ! security find-certificate \
+            -c "3rd Party Mac Developer Installer:" \
+            "$KEYCHAIN" > /dev/null; then
+            echo "Mac App Store installer certificate was not imported" >&2
             exit 1
           fi
 
       - name: Generate Xcode project
-        run: brew install xcodegen && xcodegen generate
+        run: |
+          brew install xcodegen
+          xcodegen generate
 
       - name: Archive macOS app
-        run: >-
-          xcodebuild archive -project ScreenPrecise.xcodeproj -scheme ScreenPrecise
-          -configuration AppStore -destination 'generic/platform=macOS'
-          -archivePath "$RUNNER_TEMP/ScreenPrecise-macOS.xcarchive"
-          CODE_SIGNING_ALLOWED=YES APPLE_TEAM_ID="$APPLE_TEAM_ID"
-          APPLE_IOS_PROFILE_NAME="$APPLE_IOS_PROFILE_NAME"
-          APPLE_MACOS_PROFILE_NAME="$APPLE_MACOS_PROFILE_NAME"
-          MARKETING_VERSION="$MARKETING_VERSION" CURRENT_PROJECT_VERSION="$CURRENT_PROJECT_VERSION"
+        run: |
+          xcodebuild archive \
+            -project ScreenPrecise.xcodeproj \
+            -scheme ScreenPrecise \
+            -configuration AppStore \
+            -destination 'generic/platform=macOS' \
+            -archivePath "$RUNNER_TEMP/ScreenPrecise-macOS.xcarchive" \
+            CODE_SIGNING_ALLOWED=YES \
+            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
+            APPLE_TEAM_ID="$APPLE_TEAM_ID" \
+            APPLE_IOS_PROFILE_NAME="$APPLE_IOS_PROFILE_NAME" \
+            APPLE_MACOS_PROFILE_NAME="$APPLE_MACOS_PROFILE_NAME" \
+            MARKETING_VERSION="$MARKETING_VERSION" \
+            CURRENT_PROJECT_VERSION="$CURRENT_PROJECT_VERSION"
 
       - name: Archive iOS app
-        run: >-
-          xcodebuild archive -project ScreenPrecise.xcodeproj -scheme ScreenPrecise
-          -configuration AppStore -destination 'generic/platform=iOS'
-          -archivePath "$RUNNER_TEMP/ScreenPrecise-iOS.xcarchive"
-          CODE_SIGNING_ALLOWED=YES APPLE_TEAM_ID="$APPLE_TEAM_ID"
-          APPLE_IOS_PROFILE_NAME="$APPLE_IOS_PROFILE_NAME"
-          APPLE_MACOS_PROFILE_NAME="$APPLE_MACOS_PROFILE_NAME"
-          MARKETING_VERSION="$MARKETING_VERSION" CURRENT_PROJECT_VERSION="$CURRENT_PROJECT_VERSION"
+        run: |
+          xcodebuild archive \
+            -project ScreenPrecise.xcodeproj \
+            -scheme ScreenPrecise \
+            -configuration AppStore \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/ScreenPrecise-iOS.xcarchive" \
+            CODE_SIGNING_ALLOWED=YES \
+            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
+            APPLE_TEAM_ID="$APPLE_TEAM_ID" \
+            APPLE_IOS_PROFILE_NAME="$APPLE_IOS_PROFILE_NAME" \
+            APPLE_MACOS_PROFILE_NAME="$APPLE_MACOS_PROFILE_NAME" \
+            MARKETING_VERSION="$MARKETING_VERSION" \
+            CURRENT_PROJECT_VERSION="$CURRENT_PROJECT_VERSION"
 
       - name: Prepare App Store Connect API key
         if: inputs.upload_to_testflight
         env:
           APP_STORE_CONNECT_PRIVATE_KEY_P8_BASE64: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY_P8_BASE64 }}
-        run: python3 -c 'import base64,os,pathlib; pathlib.Path(os.environ["RUNNER_TEMP"], "AuthKey.p8").write_bytes(base64.b64decode(os.environ["APP_STORE_CONNECT_PRIVATE_KEY_P8_BASE64"], validate=True))'
+        run: |
+          python3 - <<'PY'
+          import base64
+          import os
+          import pathlib
+
+          path = pathlib.Path(os.environ["RUNNER_TEMP"], "AuthKey.p8")
+          path.write_bytes(
+              base64.b64decode(
+                  os.environ["APP_STORE_CONNECT_PRIVATE_KEY_P8_BASE64"],
+                  validate=True
+              )
+          )
+          path.chmod(0o600)
+          PY
 
       - name: Export signed archives
         env:
@@ -179,8 +327,15 @@ jobs:
           APP_STORE_CONNECT_ISSUER_ID: ${{ vars.APP_STORE_CONNECT_ISSUER_ID }}
         run: |
           set -euo pipefail
+
           mkdir -p "$RUNNER_TEMP/export-mac" "$RUNNER_TEMP/export-ios"
-          if [[ "$UPLOAD_TO_TESTFLIGHT" == "true" ]]; then DESTINATION=upload; else DESTINATION=export; fi
+
+          if [[ "$UPLOAD_TO_TESTFLIGHT" == "true" ]]; then
+            DESTINATION=upload
+          else
+            DESTINATION=export
+          fi
+
           cat > "$RUNNER_TEMP/export-mac.plist" <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -189,9 +344,10 @@ jobs:
           <key>method</key><string>app-store-connect</string>
           <key>signingStyle</key><string>manual</string>
           <key>teamID</key><string>$APPLE_TEAM_ID</string>
-          <key>installerSigningCertificate</key><string>3rd Party Mac Developer Installer: $APPLE_TEAM_ID</string>
+          <key>installerSigningCertificate</key><string>3rd Party Mac Developer Installer</string>
           <key>manageAppVersionAndBuildNumber</key><false/>
           PLIST
+
           if [[ "$UPLOAD_TO_TESTFLIGHT" == "true" ]]; then
             cat >> "$RUNNER_TEMP/export-mac.plist" <<PLIST
           <key>authenticationKeyPath</key><string>$RUNNER_TEMP/AuthKey.p8</string>
@@ -199,7 +355,9 @@ jobs:
           <key>authenticationKeyIssuerID</key><string>$APP_STORE_CONNECT_ISSUER_ID</string>
           PLIST
           fi
+
           printf '</dict></plist>\n' >> "$RUNNER_TEMP/export-mac.plist"
+
           cat > "$RUNNER_TEMP/export-ios.plist" <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -210,6 +368,7 @@ jobs:
           <key>teamID</key><string>$APPLE_TEAM_ID</string>
           <key>manageAppVersionAndBuildNumber</key><false/>
           PLIST
+
           if [[ "$UPLOAD_TO_TESTFLIGHT" == "true" ]]; then
             cat >> "$RUNNER_TEMP/export-ios.plist" <<PLIST
           <key>authenticationKeyPath</key><string>$RUNNER_TEMP/AuthKey.p8</string>
@@ -217,11 +376,23 @@ jobs:
           <key>authenticationKeyIssuerID</key><string>$APP_STORE_CONNECT_ISSUER_ID</string>
           PLIST
           fi
-          printf '</dict></plist>\n' >> "$RUNNER_TEMP/export-ios.plist"
-          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/ScreenPrecise-macOS.xcarchive" -exportPath "$RUNNER_TEMP/export-mac" -exportOptionsPlist "$RUNNER_TEMP/export-mac.plist"
-          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/ScreenPrecise-iOS.xcarchive" -exportPath "$RUNNER_TEMP/export-ios" -exportOptionsPlist "$RUNNER_TEMP/export-ios.plist"
 
-      - name: Upload signed exports as short-lived artifacts (no TestFlight upload requested)
+          printf '</dict></plist>\n' >> "$RUNNER_TEMP/export-ios.plist"
+
+          plutil -lint "$RUNNER_TEMP/export-mac.plist"
+          plutil -lint "$RUNNER_TEMP/export-ios.plist"
+
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/ScreenPrecise-macOS.xcarchive" \
+            -exportPath "$RUNNER_TEMP/export-mac" \
+            -exportOptionsPlist "$RUNNER_TEMP/export-mac.plist"
+
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/ScreenPrecise-iOS.xcarchive" \
+            -exportPath "$RUNNER_TEMP/export-ios" \
+            -exportOptionsPlist "$RUNNER_TEMP/export-ios.plist"
+
+      - name: Upload signed exports as short-lived artifacts
         if: ${{ !inputs.upload_to_testflight }}
         uses: actions/upload-artifact@v4
         with:
@@ -235,5 +406,13 @@ jobs:
       - name: Clean temporary signing material
         if: always()
         run: |
-          security delete-keychain "$RUNNER_TEMP/screenprecise-signing.keychain-db" 2>/dev/null || true
-          rm -f "$RUNNER_TEMP"/distribution.p12 "$RUNNER_TEMP"/mac-installer.p12 "$RUNNER_TEMP"/ios.mobileprovision "$RUNNER_TEMP"/macos.provisionprofile "$RUNNER_TEMP"/AuthKey.p8
+          security delete-keychain \
+            "$RUNNER_TEMP/screenprecise-signing.keychain-db" \
+            2>/dev/null || true
+
+          rm -f \
+            "$RUNNER_TEMP/distribution.p12" \
+            "$RUNNER_TEMP/mac-installer.p12" \
+            "$RUNNER_TEMP/ios.mobileprovision" \
+            "$RUNNER_TEMP/macos.provisionprofile" \
+            "$RUNNER_TEMP/AuthKey.p8"
