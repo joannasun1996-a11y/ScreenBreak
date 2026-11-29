@@ -1,5 +1,9 @@
 # ScreenBreak
 
+## ScreenPrecise for Mac and iPhone
+
+Native SwiftUI apps are being added on the [`feature/screenprecise-apple`](https://github.com/joannasun1996-a11y/ScreenBreak/tree/feature/screenprecise-apple) branch. See [Apple app setup and build notes](APPLE.md). The Apple apps use the ScreenPrecise name and bundle ID `com.screenprecise.app`; the existing Windows app and installer remain available below.
+
 ## Install on Windows
 
 **[Download ScreenBreak for Windows](https://github.com/joannasun1996-a11y/ScreenBreak/releases/latest/download/ScreenBreak-Setup.exe)**
