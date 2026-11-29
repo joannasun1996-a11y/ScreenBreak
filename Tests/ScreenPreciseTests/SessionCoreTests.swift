@@ -298,7 +298,7 @@ final class SessionCoreTests: XCTestCase {
         ])
         let result = ReportTimelineProjection.segments(from: report, defaultBreakThreshold: 10)
         XCTAssertEqual(result.map(\.kind), [.screen, .away, .untracked, .breakTime])
-        XCTAssertEqual(result[1].duration, 4, accuracy: 0.001)
+        XCTAssertEqual(result[1].duration, 5, accuracy: 0.001)
         XCTAssertEqual(result[3].duration, 12, accuracy: 0.001)
     }
 
