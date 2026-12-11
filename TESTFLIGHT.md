@@ -38,6 +38,7 @@ Configure these on GitHub only after the Apple assets exist. They are **environm
 
 | Secret | Contents |
 | --- | --- |
+| `APPLE_TEAM_ID` | 10-character Apple Developer Team ID; the signed workflow reads it from an environment secret |
 | `APPLE_DISTRIBUTION_P12_BASE64` | Base64 of the password-protected Apple Distribution `.p12` |
 | `APPLE_DISTRIBUTION_P12_PASSWORD` | Password used to export that `.p12` |
 | `APPLE_MAC_INSTALLER_P12_BASE64` | Base64 of the Mac Installer Distribution `.p12` |
@@ -50,7 +51,6 @@ Configure these on GitHub only after the Apple assets exist. They are **environm
 
 | Variable | Contents |
 | --- | --- |
-| `APPLE_TEAM_ID` | 10-character Apple Developer Team ID |
 | `APP_STORE_CONNECT_KEY_ID` | Key ID for the Team API key |
 | `APP_STORE_CONNECT_ISSUER_ID` | Issuer UUID displayed in App Store Connect API settings |
 
