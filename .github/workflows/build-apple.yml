@@ -17,6 +17,8 @@ jobs:
     steps:
       - name: Check out source
         uses: actions/checkout@v4
+      - name: Validate signed workflow and export settings
+        run: python3 -m unittest discover -s scripts -p 'test_*.py'
       - name: Set up XcodeGen
         run: brew install xcodegen
       - name: Run shared tests

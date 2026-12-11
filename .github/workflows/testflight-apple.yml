@@ -217,48 +217,7 @@ jobs:
           security cms -D -i "$RUNNER_TEMP/macos.provisionprofile" \
             > "$RUNNER_TEMP/macOS-profile.plist"
 
-          python3 - <<'PY'
-          import os
-          import pathlib
-          import plistlib
-          import sys
-          import time
-
-          expected = {
-              "ios-profile.plist": "com.screenprecise.app",
-              "macOS-profile.plist": "com.screenprecise.app",
-          }
-
-          for name, bundle in expected.items():
-              path = pathlib.Path(os.environ["RUNNER_TEMP"], name)
-              profile = plistlib.loads(path.read_bytes())
-              entitlements = profile.get("Entitlements", {})
-
-              # iOS profiles commonly use "application-identifier".
-              # macOS App Store profiles use
-              # "com.apple.application-identifier".
-              app_id = (
-                  entitlements.get("application-identifier")
-                  or entitlements.get("com.apple.application-identifier")
-                  or ""
-              )
-
-              if not app_id:
-                  sys.exit(
-                      f"Provisioning profile {name} is missing its "
-                      "application identifier entitlement"
-                  )
-
-              if bundle != app_id.split(".", 1)[-1]:
-                  sys.exit(f"Provisioning profile {name} has the wrong bundle ID")
-
-              if os.environ["APPLE_TEAM_ID"] not in profile.get("TeamIdentifier", []):
-                  sys.exit(f"Provisioning profile {name} belongs to a different team")
-
-              expiration = profile.get("ExpirationDate")
-              if expiration is None or expiration.timestamp() <= time.time():
-                  sys.exit(f"Provisioning profile {name} is expired")
-          PY
+          python3 scripts/validate_provisioning_profiles.py
 
           if ! security find-identity -v -p codesigning "$KEYCHAIN" |
             grep -F "Apple Distribution:" |
@@ -332,22 +291,25 @@ jobs:
                   validate=True
               )
           )
-          path.chm      - name: Export signed macOS archive
-        timeout-minutes: 10
+          path.chmod(0o600)
+          PY
+
+      - name: Generate and validate App Store export options
         env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_IOS_PROFILE_NAME: ${{ env.APPLE_IOS_PROFILE_NAME }}
+          APPLE_MACOS_PROFILE_NAME: ${{ env.APPLE_MACOS_PROFILE_NAME }}
           UPLOAD_TO_TESTFLIGHT: ${{ inputs.upload_to_testflight }}
           APP_STORE_CONNECT_KEY_ID: ${{ vars.APP_STORE_CONNECT_KEY_ID }}
           APP_STORE_CONNECT_ISSUER_ID: ${{ vars.APP_STORE_CONNECT_ISSUER_ID }}
+        run: python3 scripts/generate_appstore_export_options.py
+
+      - name: Export signed macOS archive
+        timeout-minutes: 10
         run: |
           set -euo pipefail
 
           mkdir -p "$RUNNER_TEMP/export-mac"
-
-          if [[ "$UPLOAD_TO_TESTFLIGHT" == "true" ]]; then
-            DESTINATION=upload
-          else
-            DESTINATION=export
-          fi
 
           xcodebuild -exportArchive \
             -archivePath "$RUNNER_TEMP/ScreenPrecise-macOS.xcarchive" \
@@ -358,26 +320,17 @@ jobs:
       - name: Export signed iOS archive
         if: ${{ always() && steps.archive_ios.outcome == 'success' }}
         timeout-minutes: 10
-        env:
-          UPLOAD_TO_TESTFLIGHT: ${{ inputs.upload_to_testflight }}
-          APP_STORE_CONNECT_KEY_ID: ${{ vars.APP_STORE_CONNECT_KEY_ID }}
-          APP_STORE_CONNECT_ISSUER_ID: ${{ vars.APP_STORE_CONNECT_ISSUER_ID }}
         run: |
           set -euo pipefail
 
           mkdir -p "$RUNNER_TEMP/export-ios"
-
-          if [[ "$UPLOAD_TO_TESTFLIGHT" == "true" ]]; then
-            DESTINATION=upload
-          else
-            DESTINATION=export
-          fi
 
           xcodebuild -exportArchive \
             -archivePath "$RUNNER_TEMP/ScreenPrecise-iOS.xcarchive" \
             -exportPath "$RUNNER_TEMP/export-ios" \
             -exportOptionsPlist "$RUNNER_TEMP/export-ios.plist" \
             2>&1 | tee "$RUNNER_TEMP/export-ios.log"
+
 
       - name: Collect signed export diagnostics
         if: always()
