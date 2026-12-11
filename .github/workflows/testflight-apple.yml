@@ -236,7 +236,21 @@ jobs:
               path = pathlib.Path(os.environ["RUNNER_TEMP"], name)
               profile = plistlib.loads(path.read_bytes())
               entitlements = profile.get("Entitlements", {})
-              app_id = entitlements.get("application-identifier", "")
+
+              # iOS profiles commonly use "application-identifier".
+              # macOS App Store profiles use
+              # "com.apple.application-identifier".
+              app_id = (
+                  entitlements.get("application-identifier")
+                  or entitlements.get("com.apple.application-identifier")
+                  or ""
+              )
+
+              if not app_id:
+                  sys.exit(
+                      f"Provisioning profile {name} is missing its "
+                      "application identifier entitlement"
+                  )
 
               if bundle != app_id.split(".", 1)[-1]:
                   sys.exit(f"Provisioning profile {name} has the wrong bundle ID")
