@@ -14,9 +14,4 @@ ScreenBreak processes webcam frames on the computer. It does not upload webcam
 video. Allow camera access in Windows privacy settings when asked. Settings and
 progress are stored in the current user's %LOCALAPPDATA%\ScreenBreak folder.
 
-Reports are sent only when the user enters a recipient address and clicks
-“Send report now”. Scheduled email sending is disabled. Email delivery requires
-a Google Apps Script service connection; see
-ScreenBreak\GOOGLE-CLOUD-EMAIL-SETUP.md.
-
 The installer is unsigned, so Windows SmartScreen may display a warning.

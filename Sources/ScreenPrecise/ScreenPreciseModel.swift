@@ -1,6 +1,5 @@
 import Foundation
 import SwiftUI
-import StoreKit
 import Combine
 import ScreenPreciseCore
 #if os(macOS)
@@ -8,8 +7,6 @@ import ServiceManagement
 #endif
 
 @MainActor final class ScreenPreciseModel: ObservableObject {
-    static let legacyProductID = ProEntitlementPolicy.legacyProductID
-    static let productID = ProEntitlementPolicy.annualProductID
     @Published var focusLimitSeconds: Double { didSet {
         let value = Self.clampedSetting(focusLimitSeconds, range: 1...86_400)
         if value != focusLimitSeconds { focusLimitSeconds = value; return }
@@ -25,7 +22,6 @@ import ServiceManagement
         updateSessionDurations()
     } }
     @Published var reportName: String { didSet { UserDefaults.standard.set(String(reportName.prefix(100)), forKey: "reportName") } }
-    @Published var exportURL: URL?
     @Published var reports: [DailyReport] = []
     @Published var phase: SessionPhase = .stopped
     @Published var focusSeconds: TimeInterval = 0
@@ -33,24 +29,18 @@ import ServiceManagement
     @Published var breaksCompleted = 0
     @Published var backgroundResumeNotice: String?
     @Published var cameraEnabled: Bool { didSet { UserDefaults.standard.set(cameraEnabled, forKey: "cameraEnabled") } }
-    @Published var isPro = false
-    @Published var product: Product?
-    @Published var isEligibleForTrial = false
-    @Published var isLoadingProduct = true
-    @Published var purchaseUnavailableMessage: String?
-    @Published var subscriptionStatusMessage: String?
-    @Published var showingManageSubscriptions = false
     @Published var message: String?
-    @Published var isLoadingPurchase = false
     #if os(macOS)
     @Published var launchAtLogin = false
     #endif
     let camera = CameraAttentionMonitor()
     private var timer: Timer?
-    private var transactionTask: Task<Void, Never>?
     private var session = SessionEngine()
     private var sessionInitialized = false
     private var ledger: DailyReportLedger
+    private var reportHistoryWritable = true
+    private var lastReportPersistAt = Date.distantPast
+    private var lastSessionCheckpointAt = Date.distantPast
     private var lastTick = Date.now
     private var isBackgrounded = false
     private var didRestoreSession = false
@@ -66,8 +56,18 @@ import ServiceManagement
         breakDurationSeconds = Self.clampedSetting(defaults.object(forKey: "breakDurationSeconds") as? Double ?? Double(oldBreak * 60), range: 1...14_400)
         reportName = String((defaults.string(forKey: "reportName") ?? "").prefix(100))
         cameraEnabled = defaults.object(forKey: "cameraEnabled") as? Bool ?? true
-        ledger = DailyReportLedger(reports: Self.loadReports())
-        ledger.setHistoryLimit(90)
+        let legacyReportData = defaults.data(forKey: "dailyReports")
+        var loadedReports: [DailyReport] = []
+        var reportLoadError: Error?
+        do {
+            loadedReports = try DailyReportPersistence.load(from: Self.reportFileURL, legacyData: legacyReportData)
+            if legacyReportData != nil { defaults.removeObject(forKey: "dailyReports") }
+        } catch {
+            loadedReports = (try? JSONDecoder().decode([DailyReport].self, from: legacyReportData ?? Data())) ?? []
+            reportHistoryWritable = false
+            reportLoadError = error
+        }
+        ledger = DailyReportLedger(reports: loadedReports)
         reports = ledger.reports
         session = SessionEngine(focusLimit: focusLimitSeconds, breakDuration: breakDurationSeconds)
         sessionInitialized = true
@@ -87,17 +87,18 @@ import ServiceManagement
             defaults.set(try? JSONEncoder().encode(session), forKey: "activeSession")
             scheduleTimer()
             if cameraEnabled { Task { await camera.start() } }
-            persistReport()
+            persistReport(force: true)
         }
         sessionInitialized = true
         #if os(macOS)
         launchAtLogin = SMAppService.mainApp.status == .enabled
         #endif
-        transactionTask = Task { await observeTransactions() }
-        Task { await refreshEntitlement(); await loadProduct() }
+        if let reportLoadError {
+            message = "Saved reports could not be loaded or migrated. The original data was left untouched. \(reportLoadError.localizedDescription)"
+        }
     }
 
-    deinit { timer?.invalidate(); transactionTask?.cancel() }
+    deinit { timer?.invalidate() }
     private static func validatedMinutes(_ value: Int?, default fallback: Int, range: ClosedRange<Int>) -> Int {
         guard let value, range.contains(value) else { return fallback }
         return value
@@ -112,37 +113,7 @@ import ServiceManagement
     }
     var cameraState: String { camera.status }
     var isRunning: Bool { phase != .stopped }
-    var purchaseTerms: String? {
-        guard let product, let subscription = product.subscription else { return nil }
-        let price = product.displayPrice
-        let period = Self.periodText(subscription.subscriptionPeriod)
-        let renewal = "Automatically renews every \(period) at \(price) unless canceled. Cancel at least 24 hours before renewal in Apple Account → Subscriptions."
-        if isEligibleForTrial, let offer = subscription.introductoryOffer {
-            return "\(Self.periodText(offer.period)) free, then \(price) every \(period). Your Apple Account is charged when the trial ends. \(renewal)"
-        }
-        return "\(price) every \(period). No free trial is available for this Apple Account. \(renewal)"
-    }
-    var purchaseButtonTitle: String {
-        guard let product, let subscription = product.subscription else { return "Subscribe" }
-        let priceAndPeriod = "\(product.displayPrice)/\(Self.periodText(subscription.subscriptionPeriod))"
-        if isEligibleForTrial, let offer = subscription.introductoryOffer {
-            return "\(Self.periodText(offer.period)) free, then \(priceAndPeriod)"
-        }
-        return "Subscribe · \(priceAndPeriod)"
-    }
     var requiredBreak: TimeInterval { breakDurationSeconds + session.breakExtension }
-
-    private static func periodText(_ period: Product.SubscriptionPeriod) -> String {
-        let unit: String
-        switch period.unit {
-        case .day: unit = period.value == 1 ? "day" : "days"
-        case .week: unit = period.value == 1 ? "week" : "weeks"
-        case .month: unit = period.value == 1 ? "month" : "months"
-        case .year: unit = period.value == 1 ? "year" : "years"
-        @unknown default: unit = "billing period"
-        }
-        return "\(period.value) \(unit)"
-    }
 
     func start() {
         guard phase == .stopped else { return }
@@ -150,7 +121,7 @@ import ServiceManagement
             didRestoreSession = false
             lastTick = .now
             if cameraEnabled { Task { await camera.start() } }
-            saveSessionCheckpoint()
+            saveSessionCheckpoint(force: true)
             return
         }
         session.setDurations(focusLimit: focusLimitSeconds, breakDuration: breakDurationSeconds)
@@ -158,13 +129,15 @@ import ServiceManagement
         session.start(); phase = session.phase; lastTick = .now
         scheduleTimer()
         if cameraEnabled { Task { await camera.start() } }
-        saveSessionCheckpoint()
+        saveSessionCheckpoint(force: true)
     }
     private func scheduleTimer() {
         timer?.invalidate()
-        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+        let scheduledTimer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.tick() }
         }
+        RunLoop.main.add(scheduledTimer, forMode: .common)
+        timer = scheduledTimer
     }
     private func recordCompletedBreak(at date: Date? = nil, count: Int = 1) {
         guard count > 0 else { return }
@@ -196,19 +169,18 @@ import ServiceManagement
         phase = session.phase; focusSeconds = session.focusSeconds; breakSeconds = session.restSeconds
         breaksCompleted = session.breaksCompleted
         reports = ledger.reports
-        persistReport()
-        saveSessionCheckpoint()
+        persistReport(force: true)
     }
     func stop() {
         timer?.invalidate(); timer = nil; session.stop(); phase = .stopped
         isBackgrounded = false
-        camera.stop(); persistReport()
+        camera.stop(); persistReport(force: true)
         UserDefaults.standard.removeObject(forKey: "activeSession")
         UserDefaults.standard.removeObject(forKey: "sessionCheckpoint")
     }
     func reset() {
         session.reset(); phase = session.phase; focusSeconds = 0; breakSeconds = 0; breaksCompleted = session.breaksCompleted
-        lastTick = .now; persistReport(); saveSessionCheckpoint()
+        lastTick = .now; persistReport(force: true); saveSessionCheckpoint(force: true)
     }
     func setCameraEnabled(_ enabled: Bool) {
         cameraEnabled = enabled
@@ -216,12 +188,6 @@ import ServiceManagement
         else { camera.stop() }
     }
     func handleScene(_ state: ScenePhase) {
-        if state == .active {
-            Task {
-                await refreshEntitlement()
-                if product == nil { await loadProduct() }
-            }
-        }
         #if os(iOS)
         if state != .active {
             camera.stop()
@@ -229,8 +195,7 @@ import ServiceManagement
                 isBackgrounded = true
                 didEnterBackgroundAt = .now
                 backgroundResumeNotice = "Session paused in the background; that interval is recorded as not tracked."
-                persistReport()
-                UserDefaults.standard.set(Date.now, forKey: "sessionCheckpoint")
+                persistReport(force: true)
             }
         } else if isRunning {
             if backgroundResumeNotice != nil { backgroundResumeNotice = "Session resumed. The time while ScreenPrecise was in the background is not tracked." }
@@ -277,159 +242,41 @@ import ServiceManagement
             recordCompletedBreak(at: now, count: completedCount)
         }
         reports = ledger.reports
-        persistReport()
-        saveSessionCheckpoint()
+        persistReport(force: automaticAwayReset || session.breaksCompleted > previousBreakCount)
     }
-    private func persistReport() {
+    private func persistReport(force: Bool = false) {
         reports = ledger.reports
-        if let data = try? JSONEncoder().encode(reports) { UserDefaults.standard.set(data, forKey: "dailyReports") }
+        guard reportHistoryWritable else { return }
+        let now = Date.now
+        guard force || now.timeIntervalSince(lastReportPersistAt) >= 15 else { return }
+        do {
+            try DailyReportPersistence.save(reports, to: Self.reportFileURL)
+            lastReportPersistAt = now
+            saveSessionCheckpoint(force: true)
+        } catch {
+            if message == nil { message = "Report history could not be saved. Check available device storage. \(error.localizedDescription)" }
+        }
     }
-    private func saveSessionCheckpoint() {
+    private func saveSessionCheckpoint(force: Bool = false) {
         guard isRunning, let data = try? JSONEncoder().encode(session) else { return }
+        let now = Date.now
+        guard force || now.timeIntervalSince(lastSessionCheckpointAt) >= 15 else { return }
         UserDefaults.standard.set(data, forKey: "activeSession")
-        UserDefaults.standard.set(Date.now, forKey: "sessionCheckpoint")
+        UserDefaults.standard.set(now, forKey: "sessionCheckpoint")
+        lastSessionCheckpointAt = now
     }
-    private static func loadReports() -> [DailyReport] {
-        guard let data = UserDefaults.standard.data(forKey: "dailyReports"),
-              let result = try? JSONDecoder().decode([DailyReport].self, from: data) else { return [] }
-        return result.sorted { $0.day > $1.day }
-    }
-
-    func exportHTML(reports selectedReports: [DailyReport], filename: String) {
-        exportURL = nil
-        guard !selectedReports.isEmpty else { message = "There is no report data to export yet."; return }
-        let safeFilename = filename.filter { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }
-        guard !safeFilename.isEmpty else { message = "The report filename is not valid."; return }
-        do {
-            let documents = try FileManager.default.url(for: .documentDirectory, in: .userDomainMask,
-                                                        appropriateFor: nil, create: true)
-            let directory = documents.appendingPathComponent("ScreenPrecise Reports", isDirectory: true)
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            let destination = directory.appendingPathComponent("\(safeFilename).html")
-            let contents = HTMLReportRenderer.render(reports: selectedReports, reportName: reportName,
-                breakThreshold: breakDurationSeconds)
-            try contents.write(to: destination, atomically: true, encoding: .utf8)
-            exportURL = destination
-        } catch {
-            exportURL = nil
-            message = "Could not create the HTML report: \(error.localizedDescription)"
-        }
+    private static var reportFileURL: URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+                .appendingPathComponent("Library/Application Support", isDirectory: true)
+        return base.appendingPathComponent("ScreenPrecise", isDirectory: true)
+            .appendingPathComponent("daily-reports.json")
     }
 
-    func loadProduct() async {
-        isLoadingProduct = true
-        defer { isLoadingProduct = false }
-        do {
-            let found = try await Product.products(for: [Self.productID]).first {
-                $0.id == Self.productID && $0.type == .autoRenewable
-            }
-            product = found
-            guard let found, let subscription = found.subscription else {
-                isEligibleForTrial = false
-                purchaseUnavailableMessage = "ScreenPrecise Pro is not available in the App Store right now. Free features remain available."
-                subscriptionStatusMessage = nil
-                return
-            }
-            let offer = subscription.introductoryOffer
-            let accountIsEligible = await subscription.isEligibleForIntroOffer
-            isEligibleForTrial = IntroductoryOfferPolicy.shouldAdvertiseFreeTrial(
-                accountEligible: accountIsEligible,
-                hasFreeTrialOffer: offer?.paymentMode == .freeTrial
-            )
-            purchaseUnavailableMessage = nil
-            await refreshSubscriptionStatus()
-        } catch {
-            product = nil
-            isEligibleForTrial = false
-            purchaseUnavailableMessage = "Could not load ScreenPrecise Pro from the App Store. Check your connection and try again. Free features remain available."
-            subscriptionStatusMessage = nil
-        }
-    }
-    func purchasePro() async {
-        guard let product, product.subscription != nil else {
-            message = purchaseUnavailableMessage ?? "ScreenPrecise Pro is not available right now. Free features remain available."; return
-        }
-        isLoadingPurchase = true; defer { isLoadingPurchase = false }
-        do {
-            switch try await product.purchase() {
-            case .success(let result):
-                guard case .verified(let transaction) = result else { message = "Apple could not verify this purchase. Pro access was not granted."; return }
-                await refreshEntitlement()
-                await transaction.finish()
-                message = isPro ? "ScreenPrecise Pro is active." : "Apple confirmed the transaction, but Pro access is not active. Contact Apple Support if this continues."
-            case .pending: message = "Purchase approval is pending. Pro will unlock after Apple approves it."
-            case .userCancelled: break
-            @unknown default: message = "The purchase could not be completed."
-            }
-        } catch { message = "Purchase failed: \(error.localizedDescription)" }
-    }
-    func restorePurchases() async {
-        do { try await AppStore.sync(); await refreshEntitlement(); message = isPro ? "ScreenPrecise Pro access is restored." : "No active ScreenPrecise Pro purchase was found for this Apple Account." }
-        catch { message = "Could not restore purchases: \(error.localizedDescription)" }
-    }
-    func refreshStoreStatus() async { await refreshEntitlement() }
-    private func refreshEntitlement() async {
-        var records: [ProEntitlementRecord] = []
-        for await result in Transaction.currentEntitlements {
-            switch result {
-            case .verified(let transaction):
-                guard transaction.productID == Self.productID || transaction.productID == Self.legacyProductID else { continue }
-                records.append(ProEntitlementRecord(productID: transaction.productID, isVerified: true,
-                                                    expirationDate: transaction.expirationDate,
-                                                    revocationDate: transaction.revocationDate))
-            case .unverified(let transaction, _):
-                guard transaction.productID == Self.productID || transaction.productID == Self.legacyProductID else { continue }
-                records.append(ProEntitlementRecord(productID: transaction.productID, isVerified: false,
-                                                    expirationDate: transaction.expirationDate,
-                                                    revocationDate: transaction.revocationDate))
-            }
-        }
-        let wasPro = isPro
-        isPro = ProEntitlementPolicy.grantsAccess(records)
-        ledger.setHistoryLimit(isPro ? 90 : 7)
-        reports = ledger.reports
-        persistReport()
-        if wasPro != isPro { UserDefaults.standard.set(isPro, forKey: "isPro") }
-        await refreshSubscriptionStatus()
-    }
-    private func refreshSubscriptionStatus() async {
-        guard let subscription = product?.subscription else { subscriptionStatusMessage = nil; return }
-        do {
-            let statuses = try await subscription.status
-            for status in statuses {
-                guard case .verified(let renewalInfo) = status.renewalInfo else { continue }
-                switch status.state {
-                case .subscribed:
-                    subscriptionStatusMessage = renewalInfo.willAutoRenew
-                        ? "Your annual subscription is active and renews automatically."
-                        : "Your subscription is active through its paid period. Renewal is canceled; Pro stays active until it expires."
-                case .inGracePeriod:
-                    subscriptionStatusMessage = "There is a billing issue. Pro remains active during Apple's billing grace period; update your payment method in Subscriptions."
-                case .inBillingRetryPeriod:
-                    subscriptionStatusMessage = "Apple could not renew your subscription. Update your payment method in Subscriptions to keep Pro active."
-                case .expired:
-                    subscriptionStatusMessage = "Your subscription expired. Free features are still available."
-                case .revoked:
-                    subscriptionStatusMessage = "The subscription was refunded or revoked. Pro access is no longer active."
-                default:
-                    subscriptionStatusMessage = "Apple could not determine the subscription status."
-                }
-                return
-            }
-            subscriptionStatusMessage = nil
-        } catch {
-            subscriptionStatusMessage = "Subscription status is temporarily unavailable. Use Manage Subscription to check your plan."
-        }
-    }
-    private func observeTransactions() async {
-        for await result in Transaction.updates {
-            guard case .verified(let transaction) = result else {
-                message = "Apple sent a transaction that could not be verified. Pro access was not changed."
-                continue
-            }
-            await refreshEntitlement()
-            await transaction.finish()
-        }
+    func htmlReport(reports selectedReports: [DailyReport]) -> String? {
+        guard !selectedReports.isEmpty else { message = "There is no report data to export yet."; return nil }
+        return HTMLReportRenderer.render(reports: selectedReports, reportName: reportName,
+                                         breakThreshold: breakDurationSeconds)
     }
     #if os(macOS)
     func setLaunchAtLogin(_ enabled: Bool) {
