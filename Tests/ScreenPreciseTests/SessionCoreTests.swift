@@ -210,8 +210,14 @@ final class SessionCoreTests: XCTestCase {
     func testReportHistoryIsUnlimitedAndSorted() {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(secondsFromGMT: 0)!
-                let reports: [DailyReport] = (1...120).map { day -> DailyReport in
-            DailyReport(day: String(format: "2025-%02d-%02d", (day - 1) / 28 + 1, (day - 1) % 28 + 1))
+        var reports: [DailyReport] = []
+        reports.reserveCapacity(120)
+        for day in 1...120 {
+            let zeroBasedDay = day - 1
+            let month = zeroBasedDay / 28 + 1
+            let dayOfMonth = zeroBasedDay % 28 + 1
+            let reportDay = String(format: "2025-%02d-%02d", month, dayOfMonth)
+            reports.append(DailyReport(day: reportDay))
         }
         var ledger = DailyReportLedger(reports: reports, calendar: calendar)
         let date = calendar.date(from: DateComponents(year: 2025, month: 6, day: 1, hour: 12))!
