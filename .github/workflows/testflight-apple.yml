@@ -279,6 +279,9 @@ jobs:
           brew install xcodegen
           xcodegen generate
 
+      - name: Validate generated AppStore signing settings
+        run: python3 scripts/validate-appstore-signing.py
+
       - name: Archive macOS app
         run: |
           xcodebuild archive \

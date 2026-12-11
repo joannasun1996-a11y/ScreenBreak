@@ -23,6 +23,11 @@ jobs:
         run: swift test
       - name: Generate Xcode project
         run: xcodegen generate
+      - name: Validate generated AppStore signing settings
+        env:
+          APPLE_IOS_PROFILE_NAME: ScreenPrecise iOS App Store
+          APPLE_MACOS_PROFILE_NAME: ScreenPrecise macOS App Store
+        run: python3 scripts/validate-appstore-signing.py
       - name: Run macOS unit tests
         run: xcodebuild test -project ScreenPrecise.xcodeproj -scheme ScreenPrecise -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO
 
