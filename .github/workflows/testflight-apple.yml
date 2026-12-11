@@ -358,6 +358,9 @@ jobs:
           <key>method</key><string>app-store-connect</string>
           <key>signingStyle</key><string>manual</string>
           <key>teamID</key><string>$APPLE_TEAM_ID</string>
+          <key>provisioningProfiles</key><dict>
+          <key>com.screenprecise.app</key><string>$APPLE_MACOS_PROFILE_NAME</string>
+          </dict>
           <key>installerSigningCertificate</key><string>3rd Party Mac Developer Installer</string>
           <key>manageAppVersionAndBuildNumber</key><false/>
           PLIST
@@ -380,6 +383,9 @@ jobs:
           <key>method</key><string>app-store-connect</string>
           <key>signingStyle</key><string>manual</string>
           <key>teamID</key><string>$APPLE_TEAM_ID</string>
+          <key>provisioningProfiles</key><dict>
+          <key>com.screenprecise.app</key><string>$APPLE_IOS_PROFILE_NAME</string>
+          </dict>
           <key>manageAppVersionAndBuildNumber</key><false/>
           PLIST
 
@@ -395,6 +401,31 @@ jobs:
 
           plutil -lint "$RUNNER_TEMP/export-mac.plist"
           plutil -lint "$RUNNER_TEMP/export-ios.plist"
+
+          python3 - <<'PY'
+          import os
+          import pathlib
+          import plistlib
+          import sys
+
+          root = pathlib.Path(os.environ["RUNNER_TEMP"])
+          expected = {
+              "export-mac.plist": ("APPLE_MACOS_PROFILE_NAME", "macOS"),
+              "export-ios.plist": ("APPLE_IOS_PROFILE_NAME", "iOS"),
+          }
+          for filename, (profile_variable, platform) in expected.items():
+              profile_name = os.environ.get(profile_variable, "")
+              if not profile_name:
+                  sys.exit(f"Missing {profile_variable}")
+              export_options = plistlib.loads((root / filename).read_bytes())
+              profiles = export_options.get("provisioningProfiles")
+              required = {"com.screenprecise.app": profile_name}
+              if profiles != required:
+                  sys.exit(f"{platform} export provisioningProfiles must equal {required!r}; got {profiles!r}")
+              if export_options.get("signingStyle") != "manual":
+                  sys.exit(f"{platform} export signingStyle must be manual")
+              print(f"{platform} export options use the expected app profile")
+          PY
 
           xcodebuild -exportArchive \
             -archivePath "$RUNNER_TEMP/ScreenPrecise-macOS.xcarchive" \
