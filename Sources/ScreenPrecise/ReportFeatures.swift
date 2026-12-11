@@ -94,8 +94,7 @@ public enum DailyReportSearch {
     }
 }
 
-/// Builds safe, self-contained HTML that can be saved or shared through
-/// the operating system's configured Mail app or Files provider.
+/// Builds safe, self-contained HTML reports for export to a user-selected location.
 public enum HTMLReportRenderer {
     public static func escape(_ text: String) -> String {
         text.replacingOccurrences(of: "&", with: "&amp;")

@@ -24,6 +24,9 @@ targets:
         DEFINES_MODULE: YES
         SWIFT_VERSION: "5.9"
         GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleName: ScreenPreciseCore
+        INFOPLIST_KEY_CFBundleDisplayName: ScreenPreciseCore
+        INFOPLIST_KEY_CFBundlePackageType: FMWK
 
   ScreenPrecise:
     type: application
@@ -33,7 +36,6 @@ targets:
     scheme:
       testTargets:
         - ScreenPreciseCoreTests
-      storeKitConfiguration: Apple/ScreenPrecise.storekit
     sources:
       - path: Sources/ScreenPrecise
         excludes: [SessionCore.swift, ReportFeatures.swift]

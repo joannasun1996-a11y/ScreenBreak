@@ -55,51 +55,12 @@ public struct DailyReport: Codable, Identifiable, Equatable {
     }
 }
 
-/// A StoreKit entitlement reduced to values that can be tested without an Apple account.
-public struct ProEntitlementRecord: Equatable {
-    public let productID: String
-    public let isVerified: Bool
-    public let expirationDate: Date?
-    public let revocationDate: Date?
-
-    public init(productID: String, isVerified: Bool, expirationDate: Date? = nil, revocationDate: Date? = nil) {
-        self.productID = productID
-        self.isVerified = isVerified
-        self.expirationDate = expirationDate
-        self.revocationDate = revocationDate
-    }
-}
-
-public enum ProEntitlementPolicy {
-    public static let legacyProductID = "com.screenprecise.app.pro"
-    public static let annualProductID = "com.screenprecise.premium.yearly"
-
-    /// Legacy one-time purchases remain permanent. Annual access lasts through its verified expiration,
-    /// even if auto-renewal has been canceled; revoked or unverified transactions never grant access.
-    public static func grantsAccess(_ records: [ProEntitlementRecord], at date: Date = .now) -> Bool {
-        records.contains { record in
-            guard record.isVerified, record.revocationDate == nil else { return false }
-            if record.productID == legacyProductID { return true }
-            guard record.productID == annualProductID, let expiration = record.expirationDate else { return false }
-            return expiration > date
-        }
-    }
-}
-
-public enum IntroductoryOfferPolicy {
-    /// StoreKit still determines purchase eligibility; this gates only the app's claim that a trial is available.
-    public static func shouldAdvertiseFreeTrial(accountEligible: Bool, hasFreeTrialOffer: Bool) -> Bool {
-        accountEligible && hasFreeTrialOffer
-    }
-}
-
 /// Accumulates persisted reports and splits intervals at local midnight.
 public struct DailyReportLedger {
     public private(set) var reports: [DailyReport]
     private let calendar: Calendar
-    private var historyLimit: Int
-    public init(reports: [DailyReport] = [], calendar: Calendar = .current, historyLimit: Int = 90) {
-        self.reports = reports; self.calendar = calendar; self.historyLimit = max(1, historyLimit); normalize()
+    public init(reports: [DailyReport] = [], calendar: Calendar = .current) {
+        self.reports = reports; self.calendar = calendar; normalize()
     }
     public mutating func record(_ kind: ActivityKind, from start: Date, to end: Date,
                                 isRequiredBreak: Bool = false, breakThresholdSeconds: TimeInterval? = nil) {
@@ -137,14 +98,32 @@ public struct DailyReportLedger {
         else { reports.append(DailyReport(day: key, breaksCompleted: 1)) }
         normalize()
     }
-    public mutating func setHistoryLimit(_ value: Int) {
-        historyLimit = max(1, value)
-        normalize()
-    }
-    private mutating func normalize() { reports = Array(reports.sorted { $0.day > $1.day }.prefix(historyLimit)) }
+    private mutating func normalize() { reports.sort { $0.day > $1.day } }
     private static func dayKey(_ date: Date, calendar: Calendar) -> String {
         let parts = calendar.dateComponents([.year, .month, .day], from: date)
         return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
+    }
+}
+
+/// Atomic local storage for full report history. Legacy reports are migrated from the existing
+/// UserDefaults payload once, without removing that payload until the file write succeeds.
+public enum DailyReportPersistence {
+    public static func load(from fileURL: URL, legacyData: Data? = nil) throws -> [DailyReport] {
+        if FileManager.default.fileExists(atPath: fileURL.path) {
+            let data = try Data(contentsOf: fileURL, options: .mappedIfSafe)
+            return try JSONDecoder().decode([DailyReport].self, from: data).sorted { $0.day > $1.day }
+        }
+        guard let legacyData else { return [] }
+        let reports = try JSONDecoder().decode([DailyReport].self, from: legacyData).sorted { $0.day > $1.day }
+        try save(reports, to: fileURL)
+        return reports
+    }
+
+    public static func save(_ reports: [DailyReport], to fileURL: URL) throws {
+        try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(),
+                                                withIntermediateDirectories: true, attributes: nil)
+        let data = try JSONEncoder().encode(reports.sorted { $0.day > $1.day })
+        try data.write(to: fileURL, options: .atomic)
     }
 }
 

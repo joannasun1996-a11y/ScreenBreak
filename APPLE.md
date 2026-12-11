@@ -1,73 +1,30 @@
-# ScreenPrecise Apple apps
+# ScreenPrecise for iPhone and Mac
 
-This branch contains shared SwiftUI apps for macOS 14+ and iOS 17+ alongside the existing Windows application. The Apple app keeps bundle identifier `com.screenprecise.app`. New Pro purchases use the App Store Connect subscription product `com.screenprecise.premium.yearly` (Apple ID `6840356718` supplied by the developer), an auto-renewable subscription lasting one year. The previous non-consumable `com.screenprecise.app.pro` remains recognized as a permanent, verified entitlement for existing customers; keep that App Store Connect product available and do not delete it. Product metadata below is based on the account details supplied by the developer and has not been independently checked in App Store Connect.
+ScreenPrecise is a free native SwiftUI app for iOS 17+ and macOS 14+. Both targets keep the existing bundle identifier `com.screenprecise.app`. All features are available without an account or purchase. Report history is unlimited and stored locally. The existing Windows application and installer are kept separate and unchanged.
 
-## Subscription behavior
+## Features
 
-- StoreKit supplies the localized product price. The app displays a free introductory period only after StoreKit reports that the Apple Account is eligible and the product contains a free-trial offer.
-- Eligible accounts see the configured trial duration, the localized annual price after the trial, automatic renewal, and cancellation instructions. Ineligible accounts see the annual price and renewal terms without a free-trial claim. If StoreKit cannot determine eligibility, the app does not advertise the free trial.
-- Purchases are granted only for verified transactions. Active annual entitlements continue through their expiration date even when auto-renewal is off. Expired, revoked, and unverified transactions do not grant Pro access.
-- The app processes current entitlements and transaction updates, reports pending purchases and billing states, and includes Restore Purchases and Apple's Manage Subscription sheet.
-- Free timer and the latest seven days of locally stored reports remain usable without a subscription. Pro extends report history to 90 days.
-- Apple reports now include searchable date history, an hourly timeline, local HTML export for today, the last seven available reports, or all reports available to the account, and sharing through the operating system share sheet. A person can choose Mail if they have configured an account in Apple Mail. ScreenPrecise does not collect mail credentials or send scheduled/background email. The Windows package offers a separately configured Google Apps Script manual-send path; automatic unattended sending still requires that external service to be configured.
-- `Apple/ScreenPrecise.storekit` configures the matching `com.screenprecise.premium.yearly` product as a one-year $0.99 local test subscription with a one-week free trial. The local test price is illustrative; set/verify the actual U.S. price using the available App Store Connect price points. The app never hardcodes that price in its UI.
+- On-device Vision face and eye landmark estimates drive focus time and required breaks. The estimates are approximate and are not precise eye tracking.
+- Focus limits range from 1 second to 24 hours; break durations range from 1 second to 4 hours. Values are stored locally, and presets remain available.
+- Required breaks preserve the Windows rules for interrupted rests, glances, strikes, extensions, and away resets.
+- Daily reports include green screen time, red short-away periods, blue completed-break intervals, and gray unknown intervals. The report history can be searched, opened by day, and exported as HTML to a user-selected location.
+- Camera preview, first-run tutorial, reset confirmation, and clear permission/unavailable status are included.
+- On Mac, the App Sandbox camera entitlement and camera usage description are configured. Login at sign-in is optional through `SMAppService`.
+- The privacy manifest declares local UserDefaults use; camera frames are processed on device and are not saved or uploaded.
 
-## Privacy, camera, and lifecycle
+## Data and platform behavior
 
-- Vision face direction and eye landmarks estimate attention on-device. Frames are not saved or uploaded. The estimate can be inaccurate and is not precise eye tracking.
-- iPhone suspends ordinary apps in the background. The camera stops and timer progression pauses while suspended; that interval is recorded as untracked when the app resumes.
-- macOS uses the camera usage description, App Sandbox camera entitlement, and optional `SMAppService` login item. Camera behavior while minimized or after sleep depends on macOS and hardware availability; reconnect attempts are bounded and the UI reports unavailable states.
-- The Windows app's live attention classifier uses MediaPipe face/iris landmarks and an eye-opening threshold; Apple uses Vision face yaw/roll, face position, and eye/pupil landmarks. Both are rough on-device estimates. Apple thresholds have not been calibrated against the Windows classifier or validated on physical cameras.
-- The generated Xcode project includes the privacy manifest, iOS launch-screen metadata, supported interface orientations, bundle ID, and version settings. An icon asset catalog exists, but its generated icon images have not been verified as final release artwork; replace/review them and complete archive icon validation before submission.
+- Settings and active-session checkpoints keep their existing UserDefaults keys. Existing daily report data under the `dailyReports` UserDefaults key is migrated to an atomically written JSON file in the app's Application Support directory. The legacy value is removed only after successful migration. An unreadable saved file is left untouched and shown as an error rather than overwritten.
+- iOS stops camera capture when the app leaves the foreground. The suspended interval is not treated as camera-confirmed focus or away time; it is recorded as untracked when the app resumes. Continuous background camera monitoring is not supported.
+- macOS can continue running while minimized if the process and camera remain available. System sleep stops capture; elapsed gaps are treated as unknown when the app resumes or relaunches. Login-item approval and real camera disconnect/recovery still need device testing.
+- Windows uses a MediaPipe face/iris classifier. Apple uses Vision face pose, position, and eye/pupil landmarks. The algorithms differ and need calibration on real iPhone and Mac cameras.
 
-## Windows parity audit (source package v2.32)
+## Build and test
 
-The provided ZIP contains an `AUDIT-REPORT.txt` ending in v2.30, a changelog describing v2.32, and `screenbreak.py` whose SHA-256 is `99A636597511FEF715EF8E0920127694C869BF2241BD60754D52B2D7C2661C9E`. The tracked repository Windows source has SHA-256 `1A6845BD6822D43386B36376823D88CF4E8779D84100698D31E1878F7BDCEA0E`. They differ. The current repository file reports v2.32 at its header and agrees with the ZIP's v2.32 README/CHANGES on manual-only email; neither copy was modified during this work.
+The Xcode project is generated from `project.yml`. Run `swift test` for shared timer, report, migration, and HTML rendering tests. `.github/workflows/build-apple.yml` runs those tests and macOS unit tests, independently builds macOS and iPhone targets, and uploads unsigned archives as short-lived artifacts. Unsigned archives are not installable or TestFlight-ready by themselves.
 
-| Windows behavior (authoritative ZIP v2.32) | macOS Apple app | iPhone Apple app | Parity status |
-| --- | --- | --- | --- |
-| Camera gaze estimates screen looking; local processing, no saved/uploaded frames | Vision face pose and pupil/eye landmark estimate | Vision front camera while app is foregrounded | Shared intent, different classifiers; physical calibration still needed |
-| Focus accumulates only while looking; configurable 1 second–24 hours | Focus timer and configurable whole seconds, 1–86,400 | Same shared core; whole seconds, 1–86,400 | Implemented, values stored locally |
-| At focus limit, required continuous break; 1 second–4 hours | Required break, configurable whole seconds, 1–14,400 | Same; only foreground camera can count break | Implemented; iPhone background tracking differs by platform |
-| Ordinary off-screen/no-face duration can reset focus after one break length | No-face frames count as away; interruptions are recorded gray and may recover timer state | No-face frames count as away while foregrounded; suspended time is gray/untracked | Similar in active camera use; iPhone cannot infer gaze while suspended |
-| During required break, one-second glances, 3-glance penalty, 2× looking-time extension, 3-second sustained-look reset, 10-second settle after peeking | Shared timer now implements these rules | Same while foregrounded; suspension is handled as untracked | Implemented in shared core; confidence depends on Vision estimates |
-| Unknown camera/model errors pause away/break calculations; reconnect attempts | Unknown does not advance regular ticks; AVCapture recovery and visible state | Camera stops in background and restarts on return | Implemented in source; disconnect/recovery requires Apple hardware testing |
-| Persistent per-day green screen/red short away/blue break/gray unknown timeline, midnight splitting, history | Daily detail with horizontally scrollable hourly timeline and color projection; max 7 days free/90 Pro | Same while foregrounded; suspended periods marked gray/untracked | Implemented with platform limits; report logic unit-tested |
-| Today's report, all saved dates, searchable history, HTML daily/period/all reports | Date search and HTML export for today, last 7 available, or all available reports | Same; share sheet can hand report to Mail or Files | Implemented; export escaping and multi-day rendering unit-tested |
-| Settings validate/save atomically and roll back on failure; presets/tutorial/camera preview | Whole-second focus/break inputs, presets, welcome tutorial, opt-in camera preview, reset confirmation | Same controls; preview only while foregrounded | Implemented; saves locally; Windows-style atomic validation rollback is not replicated |
-| Optional Windows login startup, launch minimized, taskbar workflow | Optional `SMAppService` main-app login item | Not applicable | macOS implementation exists; signed install/system permission needs testing |
-| Manual report email via optional Google Apps Script in v2.32; no automatic schedule | HTML share sheet; Mail uses account configured in macOS | HTML share sheet; Mail uses account configured in iOS | Manual send supported through OS Mail. App-specific SMTP/GAS integration is not included; scheduled mail is not available |
-| Legacy Windows app/installer and source | Repository's `ScreenBreak/` tree | Repository's `ScreenBreak/` tree | Preserved and unchanged by this PR |
+The protected manual workflow `.github/workflows/testflight-apple.yml` retains the existing signing setup. It archives iOS and macOS with the unchanged bundle identifier and uploads only when its explicit `upload_to_testflight` input is enabled and the protected `testflight` GitHub Actions environment is approved. Signing certificates, provisioning profiles, API credentials, and GitHub secrets are not stored in this repository.
 
-## Automated tests and cloud builds
+## Remaining device checks
 
-`swift test` covers focus/break timer state, interrupted breaks, daily report splitting/history, color thresholds, searchable dates, HTML escaping/multiple-day output, legacy report decoding, and pure subscription entitlement rules (active, paid-through cancellation, expired, revoked, unverified, and grandfathered legacy purchase). The StoreKit configuration is attached to the Xcode scheme for interactive StoreKit testing.
-
-The GitHub Actions workflow runs shared tests and unsigned macOS, iOS device, and iOS Simulator builds on macOS. These do not sign, upload, or publish an app. StoreKit offer eligibility, system purchase sheets, camera permissions and recovery, login items, sleep/resume behavior, camera preview, and accessibility need Apple simulator/device or sandbox verification. Windows v2.32 permits focus durations from 1 second to 24 hours and break durations from 1 second to 4 hours; Apple settings expose whole-second values within those bounds.
-
-For local StoreKit scenarios on a Mac, select the ScreenPrecise Xcode scheme (it is attached to `Apple/ScreenPrecise.storekit`) and use Xcode's StoreKit Transaction Manager to reset transactions between cases. Test a new eligible account with the one-week trial, then use a prior subscription in the same group to confirm an ineligible account sees only the annual price. Exercise purchase, turn off renewal in Manage Subscriptions while confirming Pro stays active, advance the subscription to expiration, run Restore Purchases, and refund/revoke a transaction. Configure billing retry and grace-period cases in StoreKit test settings where available. Repeat the purchase and lifecycle checks with an App Store sandbox tester on signed Apple builds; simulator StoreKit results alone do not validate App Store Connect product setup.
-
-## App Store Connect subscription setup
-
-Use App Store Connect for **ScreenPrecise** (bundle ID `com.screenprecise.app`). The user supplied these existing product details: subscription group **ScreenPrecise Premium** (group ID `22635560`), annual subscription **ScreenPrecise Premium Yearly**, product ID `com.screenprecise.premium.yearly` (Apple ID `6840356718`), status **Prepare for Submission**, one-year duration, and a one-week trial. These account details and the displayed U.S. price/availability have not been independently verified here. The app and local StoreKit configuration use that exact product ID; update the existing product if its metadata differs from these notes.
-
-1. Use the existing **ScreenPrecise Premium** subscription group (ID `22635560`). Keep the annual product in this group so introductory-offer eligibility applies correctly.
-2. Use the already created auto-renewable subscription with product ID `com.screenprecise.premium.yearly` (Apple ID `6840356718`), duration **1 year**, and the subscription group from the account. Confirm its reference/localized names in App Store Connect; the supplied screenshots label it **ScreenPrecise Premium Yearly** and the group **ScreenPrecise Premium** (group ID `22635560`).
-3. Verify or select the U.S. annual price nearest **$1/year** in Apple's price-point picker (the supplied item screenshot showed approximately $1/year; $0.99 in the local StoreKit test configuration is not the App Store Connect price). Confirm the exact customer price and any tax display. Choose U.S. and additional storefront availability as intended; Apple localizes comparable prices in other storefronts.
-4. Verify the **Free for 1 week** introductory offer exists in the U.S. storefront and is active. The app asks StoreKit whether the Apple Account is eligible; App Store Connect limits eligibility to one introductory offer per subscription group. Configure other storefronts only if intended.
-5. Add at least an **English (U.S.)** localization for the group and subscription. Review the display name, description, and subscription metadata. Make sure the offer dates are active when you expect the offer to appear.
-6. Add the subscription **App Review Screenshot** showing where customers see the subscription and terms. In **Review Notes**, state the exact annual price shown in App Store Connect, 7-day eligible free trial, automatic renewal, free features, restore/manage controls, and how App Review can exercise the purchase. Attach or identify the StoreKit configuration for local review if requested; App Review itself uses the App Store Connect product.
-7. Preserve the existing non-consumable product `com.screenprecise.app.pro` for customers who already purchased it. The app continues to recognize verified, unrevoked transactions for that product as permanent Pro access.
-
-Before creating paid in-app purchases or receiving proceeds, the Account Holder must accept the **Paid Apps Agreement**. Complete required tax forms (U.S. developers generally provide Form W-9) and banking information in App Store Connect. These steps require the account holder's Apple Developer account and have not been performed here.
-
-## Remaining steps for signed TestFlight and App Store builds
-
-For the protected signed cloud build and TestFlight setup, see [TESTFLIGHT.md](TESTFLIGHT.md). It lists required Apple signing assets, GitHub environment variables/secrets, the manual workflow steps, and account-holder setup. No signing credentials or uploads are part of this repository.
-
-1. Configure the protected signing assets and workflow as described in [TESTFLIGHT.md](TESTFLIGHT.md), then use the manual workflow to sign and archive both platforms.
-2. Configure the subscription and legacy product in App Store Connect as above. Add a sandbox tester and test purchase, eligible and ineligible offers, cancellation, expiration, restore, billing retry/grace period, refund/revocation, and renewal on both iOS and macOS. Exercise camera permission denial/regrant, camera disconnect, minimized/sleep/wake, login item behavior, and VoiceOver on physical Apple hardware.
-3. Create or select a ScreenPrecise app record for each supported platform. Complete app privacy details, age rating, support and privacy-policy URLs, localized App Store metadata, platform screenshots, subscription review screenshot and notes. Check the exported archive's privacy manifest, app icon artwork, and generated launch-screen/orientation keys.
-4. Archive and upload using an authorized Xcode/App Store Connect workflow. Complete TestFlight internal testing first, then external beta review if desired. Submit the production app and its first subscription for App Review only after all test and metadata requirements are complete.
-
-No Apple Developer account settings, signing credentials, purchases, uploads, or publication were changed as part of this repository work.
+Run on an iPhone and a Mac to verify camera permission grant/denial and recovery, attention estimates under varied lighting and camera angles, camera preview, app backgrounding, Mac sleep/wake, login at sign-in, report-file migration from an existing installation, HTML export, VoiceOver, and signed TestFlight installation. Cloud compilation cannot verify these device and Apple-account behaviors.

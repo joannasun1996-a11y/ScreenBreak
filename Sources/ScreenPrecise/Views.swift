@@ -1,6 +1,6 @@
 import SwiftUI
-import StoreKit
 import ScreenPreciseCore
+import UniformTypeIdentifiers
 #if os(macOS)
 import ServiceManagement
 #endif
@@ -22,9 +22,25 @@ import ServiceManagement
     }
 }
 
+private struct ReportHTMLDocument: FileDocument {
+    static var readableContentTypes: [UTType] { [.html] }
+    static var writableContentTypes: [UTType] { [.html] }
+    let contents: Data
+
+    init(html: String) { contents = Data(html.utf8) }
+    init(configuration: ReadConfiguration) throws {
+        guard let contents = configuration.file.regularFileContents else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        self.contents = contents
+    }
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        FileWrapper(regularFileWithContents: contents)
+    }
+}
+
 struct MainView: View {
     @ObservedObject var model: ScreenPreciseModel
-    @Environment(\.openURL) private var openURL
     @State private var selectedTab = 0
     @State private var activeSheet: MainSheet?
     @State private var showingResetConfirmation = false
@@ -39,7 +55,6 @@ struct MainView: View {
                         .font(.title2.bold()).foregroundStyle(.tint)
                     Text("ScreenPrecise").font(.title2.bold())
                     Spacer()
-                    if model.isPro { Label("Pro", systemImage: "sparkles").font(.subheadline.bold()).foregroundStyle(.orange) }
                     Button { activeSheet = .tutorial } label: { Image(systemName: "questionmark.circle").font(.title3) }
                         .accessibilityLabel("How ScreenPrecise works")
                     Button { activeSheet = .settings } label: { Image(systemName: "gearshape").font(.title3) }
@@ -74,12 +89,6 @@ struct MainView: View {
                     #if os(macOS)
                     .frame(minWidth: 340, minHeight: 430)
                     #endif
-            }
-            #if os(iOS)
-            .manageSubscriptionsSheet(isPresented: $model.showingManageSubscriptions)
-            #endif
-            .onChange(of: model.showingManageSubscriptions) { wasShowing, isShowing in
-                if wasShowing && !isShowing { Task { await model.refreshStoreStatus() } }
             }
             .alert("ScreenPrecise", isPresented: Binding(get: { model.message != nil }, set: { if !$0 { model.message = nil } })) {
                 Button("OK") { model.message = nil }
@@ -175,13 +184,6 @@ struct MainView: View {
         case .resting: "Taking a break"
         }
     }
-    private func manageSubscription() {
-        #if os(iOS)
-        model.showingManageSubscriptions = true
-        #else
-        if let url = URL(string: "https://apps.apple.com/account/subscriptions") { openURL(url) }
-        #endif
-    }
     private func metric(_ title: String, _ value: String, icon: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Label(title, systemImage: icon).font(.caption).foregroundStyle(.secondary)
@@ -193,11 +195,12 @@ struct MainView: View {
 
 struct ReportsView: View {
     @ObservedObject var model: ScreenPreciseModel
-    @Environment(\.openURL) private var openURL
     @State private var searchText = ""
     @State private var selectedReport: DailyReport?
-    @State private var shareURL: URL?
-    private var visibleReports: [DailyReport] { model.isPro ? model.reports : Array(model.reports.prefix(7)) }
+    @State private var exportDocument = ReportHTMLDocument(html: "")
+    @State private var exportFilename = "ScreenPrecise-report"
+    @State private var showingExporter = false
+    private var visibleReports: [DailyReport] { model.reports }
     private var matchingReports: [DailyReport] { DailyReportSearch.filter(visibleReports, query: searchText) }
     var body: some View {
         ScrollView {
@@ -215,12 +218,6 @@ struct ReportsView: View {
                         Button("All available reports") { export(reports: visibleReports, filename: "ScreenPrecise-reports-all") }
                     }
                     .disabled(visibleReports.isEmpty)
-                    if let shareURL {
-                        ShareLink(item: shareURL, preview: SharePreview("ScreenPrecise HTML report")) {
-                            Label("Share or email", systemImage: "square.and.arrow.up")
-                        }
-                        .accessibilityHint("Use the system share sheet to save the report or send it with an email account configured on this device.")
-                    }
                 }
                 if visibleReports.isEmpty {
                     ContentUnavailableView("No reports yet", systemImage: "chart.bar.xaxis", description: Text("Start a session to create today's report."))
@@ -251,31 +248,15 @@ struct ReportsView: View {
                         }
                     }.padding().background(.quaternary.opacity(0.25), in: RoundedRectangle(cornerRadius: 16))
                 }
-                if !model.isPro {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Label("Unlock up to 90 days of reports", systemImage: "sparkles").font(.headline)
-                        Text("Pro unlocks up to 90 days of report history. Your reports remain stored locally.").font(.subheadline).foregroundStyle(.secondary)
-                        if let terms = model.purchaseTerms { Text(terms).font(.caption).foregroundStyle(.secondary) }
-                        else if let unavailable = model.purchaseUnavailableMessage { Text(unavailable).font(.caption).foregroundStyle(.secondary) }
-                        else if model.isLoadingProduct { ProgressView("Loading subscription…").font(.caption) }
-                        else { Text("Subscription details are unavailable. Free features remain usable.").font(.caption).foregroundStyle(.secondary) }
-                        if !model.isPro {
-                            Button(model.purchaseButtonTitle) { Task { await model.purchasePro() } }
-                                .buttonStyle(.borderedProminent).disabled(model.product == nil || model.isLoadingPurchase)
-                        }
-                        Button("Restore Purchases") { Task { await model.restorePurchases() } }
-                            .buttonStyle(.bordered).disabled(model.isLoadingPurchase)
-                        Button("Manage Subscription", action: manageSubscription).buttonStyle(.bordered)
-                    }.padding().frame(maxWidth: .infinity, alignment: .leading).background(.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 16))
-                }
             }.padding(.vertical, 4)
+        }
+        .fileExporter(isPresented: $showingExporter, document: exportDocument,
+                      contentType: .html, defaultFilename: exportFilename) { result in
+            if case .failure(let error) = result { model.message = "Could not export the HTML report: \(error.localizedDescription)" }
         }
         .sheet(item: $selectedReport) { report in
             ReportDetailView(report: report, breakThreshold: model.breakDurationSeconds,
-                             reportName: model.reportName) {
-                model.exportHTML(reports: [report], filename: "ScreenPrecise-report-\(report.day)")
-                return model.exportURL
-            }
+                             reportName: model.reportName) { model.htmlReport(reports: [report]) }
             #if os(macOS)
             .frame(minWidth: 600, minHeight: 650)
             #endif
@@ -295,15 +276,10 @@ struct ReportsView: View {
     }
     private func export(reports: [DailyReport], filename: String) {
         guard !reports.isEmpty else { model.message = "There is no report data to export yet."; return }
-        model.exportHTML(reports: reports, filename: filename)
-        shareURL = model.exportURL
-    }
-    private func manageSubscription() {
-        #if os(iOS)
-        model.showingManageSubscriptions = true
-        #else
-        if let url = URL(string: "https://apps.apple.com/account/subscriptions") { openURL(url) }
-        #endif
+        guard let html = model.htmlReport(reports: reports) else { return }
+        exportDocument = ReportHTMLDocument(html: html)
+        exportFilename = filename
+        showingExporter = true
     }
 }
 
@@ -335,9 +311,11 @@ struct ReportDetailView: View {
     let report: DailyReport
     let breakThreshold: TimeInterval
     let reportName: String
-    let onExport: () -> URL?
+    let onExport: () -> String?
     @Environment(\.dismiss) private var dismiss
-    @State private var shareURL: URL?
+    @State private var exportDocument = ReportHTMLDocument(html: "")
+    @State private var showingExporter = false
+    @State private var exportError: String?
     private var segments: [ReportTimelineSegment] {
         ReportTimelineProjection.segments(from: report, defaultBreakThreshold: breakThreshold)
     }
@@ -368,20 +346,25 @@ struct ReportDetailView: View {
                         }
                     }
                     HStack {
-                        Button("Export HTML") { shareURL = onExport() }
-                        if let shareURL {
-                            ShareLink(item: shareURL, preview: SharePreview("ScreenPrecise report for \(report.day)")) {
-                                Label("Share or email", systemImage: "square.and.arrow.up")
+                        Button("Export HTML") {
+                            if let html = onExport() {
+                                exportDocument = ReportHTMLDocument(html: html)
+                                showingExporter = true
                             }
                         }
                     }
-                    Text("Manual sharing uses the Apple system share sheet. Choose Mail to send the HTML report with an email account configured on this device, or choose Files to save it. ScreenPrecise does not store email passwords or send messages in the background.")
-                        .font(.caption).foregroundStyle(.secondary)
                 }.padding()
             }
             .navigationTitle("Report details")
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
+        .fileExporter(isPresented: $showingExporter, document: exportDocument,
+                      contentType: .html, defaultFilename: "ScreenPrecise-report-\(report.day)") { result in
+            if case .failure(let error) = result { exportError = error.localizedDescription }
+        }
+        .alert("Could not export report", isPresented: Binding(get: { exportError != nil }, set: { if !$0 { exportError = nil } })) {
+            Button("OK") { exportError = nil }
+        } message: { Text(exportError ?? "") }
     }
 }
 
@@ -473,7 +456,7 @@ struct WelcomeView: View {
                     #else
                     guide("5. Mac background behavior", "macOS may keep the session and camera active while the app is minimized, subject to camera permission, system availability, and login-item settings.")
                     #endif
-                    guide("6. Reports", "Search saved days, inspect the hourly timeline, and export HTML. Use the system share sheet to save a report or send it with your configured Mail account.")
+                    guide("6. Reports", "Search saved days, inspect the hourly timeline, and export HTML files to a location you choose.")
                 }.padding()
             }
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Get started", action: onFinish) } }
@@ -493,7 +476,6 @@ struct WelcomeView: View {
 struct SettingsView: View {
     @ObservedObject var model: ScreenPreciseModel
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.openURL) private var openURL
     var body: some View {
         NavigationStack {
             Form {
@@ -527,7 +509,7 @@ struct SettingsView: View {
                 Section("Reports") {
                     TextField("Report name (optional)", text: $model.reportName)
                         .accessibilityLabel("Name shown on exported reports")
-                    Text("Reports stay on this device. Export HTML and use the system share sheet to save a file or manually email it using an account configured in Mail. ScreenPrecise does not store mail passwords, send scheduled email, or send in the background.")
+                    Text("Reports are stored on this device. Export an HTML report to a location you choose.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Section("Camera and privacy") {
@@ -543,31 +525,9 @@ struct SettingsView: View {
                         .font(.subheadline).foregroundStyle(.secondary)
                     #endif
                 }
-                Section("ScreenPrecise Pro") {
-                    Label(model.isPro ? "Pro is active" : "Annual subscription", systemImage: model.isPro ? "checkmark.seal.fill" : "sparkles")
-                    if let terms = model.purchaseTerms { Text(terms).font(.subheadline) }
-                    else if model.isLoadingProduct { ProgressView("Loading subscription…") }
-                    if let status = model.subscriptionStatusMessage { Text(status).font(.subheadline).foregroundStyle(.secondary) }
-                    if let unavailable = model.purchaseUnavailableMessage { Text(unavailable).font(.subheadline).foregroundStyle(.secondary) }
-                    if !model.isPro {
-                        Button(model.purchaseButtonTitle) { Task { await model.purchasePro() } }
-                            .disabled(model.product == nil || model.isLoadingPurchase)
-                    }
-                    Button("Restore purchases") { Task { await model.restorePurchases() } }
-                    Button("Manage Subscription", action: manageSubscription)
-                    Text("Annual plan product: \(ScreenPreciseModel.productID). Any existing one-time purchase under \(ScreenPreciseModel.legacyProductID) remains grandfathered.")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
             }
             .navigationTitle("Settings")
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
-    }
-    private func manageSubscription() {
-        #if os(iOS)
-        model.showingManageSubscriptions = true
-        #else
-        if let url = URL(string: "https://apps.apple.com/account/subscriptions") { openURL(url) }
-        #endif
     }
 }

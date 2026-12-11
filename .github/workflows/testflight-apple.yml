@@ -35,9 +35,6 @@ jobs:
       - name: Run shared tests
         run: swift test
 
-      - name: Validate StoreKit configuration
-        run: python3 -m json.tool Apple/ScreenPrecise.storekit > /dev/null
-
       - name: Generate Xcode project
         run: xcodegen generate
 

@@ -34,11 +34,6 @@ final class SessionCoreTests: XCTestCase {
         XCTAssertEqual(session.breaksCompleted, 0)
     }
 
-    func testProductIdentifierMatchesTheCreatedAppStoreConnectProduct() {
-        XCTAssertEqual(ProEntitlementPolicy.annualProductID, "com.screenprecise.premium.yearly")
-        XCTAssertEqual(ProEntitlementPolicy.legacyProductID, "com.screenprecise.app.pro")
-    }
-
     func testOrdinaryAwayForConfiguredBreakResetsFocusOnce() {
         var session = SessionEngine(focusLimit: 10, breakDuration: 3)
         session.start()
@@ -90,7 +85,7 @@ final class SessionCoreTests: XCTestCase {
         let oldReports = (1...10).map { day in
             DailyReport(day: String(format: "2025-01-%02d", day))
         }
-        var ledger = DailyReportLedger(reports: oldReports, calendar: calendar, historyLimit: 90)
+        var ledger = DailyReportLedger(reports: oldReports, calendar: calendar)
         let start = calendar.date(from: DateComponents(year: 2025, month: 2, day: 3, hour: 23, minute: 59, second: 30))!
         let end = start.addingTimeInterval(90)
         ledger.record(.untracked, from: start, to: end)
@@ -99,9 +94,6 @@ final class SessionCoreTests: XCTestCase {
         XCTAssertEqual(ledger.reports.first?.total(for: .untracked), 60)
         XCTAssertEqual(ledger.reports[1].day, "2025-02-03")
         XCTAssertEqual(ledger.reports[1].total(for: .untracked), 30)
-        ledger.setHistoryLimit(7)
-        XCTAssertEqual(ledger.reports.count, 7)
-        XCTAssertEqual(ledger.reports.first?.day, "2025-02-04")
     }
 
     func testUntrackedAwayCanResetFocusWithoutCountingBreakCompletion() {
@@ -156,11 +148,6 @@ final class SessionCoreTests: XCTestCase {
         XCTAssertEqual(session.phase, .focusing)
         _ = session.tick(seconds: 10, looking: true)
         XCTAssertEqual(session.phase, .breakRequired)
-    }
-
-    func testFreeTrialIsNotAdvertisedWhenEligibilityCannotBeConfirmed() {
-        XCTAssertFalse(IntroductoryOfferPolicy.shouldAdvertiseFreeTrial(accountEligible: false, hasFreeTrialOffer: true))
-        XCTAssertFalse(IntroductoryOfferPolicy.shouldAdvertiseFreeTrial(accountEligible: true, hasFreeTrialOffer: false))
     }
 
     func testUnknownCameraAndInvalidTicksDoNotAdvanceFocus() {
@@ -220,13 +207,18 @@ final class SessionCoreTests: XCTestCase {
         XCTAssertEqual(ledger.reports.first?.breaksCompleted, 4)
     }
 
-    func testReportHistoryIsSortedAndLimited() {
+    func testReportHistoryIsUnlimitedAndSorted() {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(secondsFromGMT: 0)!
-        var ledger = DailyReportLedger(reports: [DailyReport(day: "2025-02-01"), DailyReport(day: "2025-02-03")], calendar: calendar, historyLimit: 2)
-        let date = calendar.date(from: DateComponents(year: 2025, month: 2, day: 4, hour: 12))!
+        let reports = (1...120).map { day in
+            DailyReport(day: String(format: "2025-%02d-%02d", (day - 1) / 28 + 1, (day - 1) % 28 + 1))
+        }
+        var ledger = DailyReportLedger(reports: reports, calendar: calendar)
+        let date = calendar.date(from: DateComponents(year: 2025, month: 6, day: 1, hour: 12))!
         ledger.recordCompletedBreak(at: date)
-        XCTAssertEqual(ledger.reports.map(\.day), ["2025-02-04", "2025-02-03"])
+        XCTAssertEqual(ledger.reports.count, 121)
+        XCTAssertEqual(ledger.reports.first?.day, "2025-06-01")
+        XCTAssertEqual(ledger.reports.last?.day, "2025-01-01")
     }
 
     func testResetClearsSessionBreakCounter() {
@@ -243,46 +235,6 @@ final class SessionCoreTests: XCTestCase {
     func testDurationFormatting() {
         XCTAssertEqual(DurationText.string(65), "01:05")
         XCTAssertEqual(DurationText.string(3661), "1:01:01")
-    }
-
-    func testVerifiedAnnualSubscriptionGrantsAccessUntilExpiration() {
-        let now = Date(timeIntervalSince1970: 1_000)
-        let active = ProEntitlementRecord(productID: ProEntitlementPolicy.annualProductID, isVerified: true,
-                                          expirationDate: now.addingTimeInterval(60))
-        XCTAssertTrue(ProEntitlementPolicy.grantsAccess([active], at: now))
-        XCTAssertFalse(ProEntitlementPolicy.grantsAccess([active], at: now.addingTimeInterval(60)))
-    }
-
-    func testCanceledRenewalDoesNotAffectPaidEntitlementPeriod() {
-        let now = Date(timeIntervalSince1970: 1_000)
-        let stillPaid = ProEntitlementRecord(productID: ProEntitlementPolicy.annualProductID, isVerified: true,
-                                              expirationDate: now.addingTimeInterval(1_000))
-        XCTAssertTrue(ProEntitlementPolicy.grantsAccess([stillPaid], at: now))
-    }
-
-    func testExpiredRevokedAndUnverifiedTransactionsNeverGrantAccess() {
-        let now = Date(timeIntervalSince1970: 1_000)
-        let expired = ProEntitlementRecord(productID: ProEntitlementPolicy.annualProductID, isVerified: true,
-                                           expirationDate: now)
-        let revoked = ProEntitlementRecord(productID: ProEntitlementPolicy.annualProductID, isVerified: true,
-                                           expirationDate: now.addingTimeInterval(1_000), revocationDate: now)
-        let unverified = ProEntitlementRecord(productID: ProEntitlementPolicy.annualProductID, isVerified: false,
-                                              expirationDate: now.addingTimeInterval(1_000))
-        XCTAssertFalse(ProEntitlementPolicy.grantsAccess([expired, revoked, unverified], at: now))
-    }
-
-    func testLegacyOneTimePurchaseIsGrandfatheredUnlessRevoked() {
-        let active = ProEntitlementRecord(productID: ProEntitlementPolicy.legacyProductID, isVerified: true)
-        let revoked = ProEntitlementRecord(productID: ProEntitlementPolicy.legacyProductID, isVerified: true,
-                                           revocationDate: Date())
-        XCTAssertTrue(ProEntitlementPolicy.grantsAccess([active]))
-        XCTAssertFalse(ProEntitlementPolicy.grantsAccess([revoked]))
-    }
-
-    func testFreeTrialIsAdvertisedOnlyForEligibleAccountsWithConfiguredOffer() {
-        XCTAssertTrue(IntroductoryOfferPolicy.shouldAdvertiseFreeTrial(accountEligible: true, hasFreeTrialOffer: true))
-        XCTAssertFalse(IntroductoryOfferPolicy.shouldAdvertiseFreeTrial(accountEligible: false, hasFreeTrialOffer: true))
-        XCTAssertFalse(IntroductoryOfferPolicy.shouldAdvertiseFreeTrial(accountEligible: true, hasFreeTrialOffer: false))
     }
 
     func testReportTimelineUsesGreenRedBlueAndUnknownWithWindowsThresholds() {
@@ -341,5 +293,36 @@ final class SessionCoreTests: XCTestCase {
         let reports = try JSONDecoder().decode([DailyReport].self, from: oldJSON)
         XCTAssertEqual(reports.first?.segments.first?.isRequiredBreak, false)
         XCTAssertNil(reports.first?.segments.first?.breakThresholdSeconds)
+    }
+
+    func testReportPersistenceMigratesLegacyDataAndRoundTrips() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("daily-reports.json")
+        let legacy = [DailyReport(day: "2025-02-03", segments: [ActivitySegment(
+            kind: .screen, startedAt: Date(timeIntervalSince1970: 100), duration: 30)])]
+        let legacyData = try JSONEncoder().encode(legacy)
+
+        let migrated = try DailyReportPersistence.load(from: file, legacyData: legacyData)
+        XCTAssertEqual(migrated, legacy)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+        XCTAssertEqual(try DailyReportPersistence.load(from: file), legacy)
+
+        let updated = legacy + [DailyReport(day: "2025-02-04")]
+        try DailyReportPersistence.save(updated, to: file)
+        XCTAssertEqual(try DailyReportPersistence.load(from: file), updated.sorted { $0.day > $1.day })
+    }
+
+    func testCorruptReportFileIsNotOverwrittenDuringLoad() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let file = directory.appendingPathComponent("daily-reports.json")
+        let original = Data("not a report file".utf8)
+        try original.write(to: file)
+
+        XCTAssertThrowsError(try DailyReportPersistence.load(
+            from: file, legacyData: JSONEncoder().encode([DailyReport(day: "2025-02-03")])))
+        XCTAssertEqual(try Data(contentsOf: file), original)
     }
 }
