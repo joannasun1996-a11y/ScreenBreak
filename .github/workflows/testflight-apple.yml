@@ -415,7 +415,7 @@ jobs:
           retention-days: 3
           if-no-files-found: error
 
-TEMP/export-ios.plist"
+
 
       - name: Upload signed exports as short-lived artifacts
         if: ${{ !inputs.upload_to_testflight }}
