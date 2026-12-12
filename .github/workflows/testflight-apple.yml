@@ -23,7 +23,7 @@ permissions:
 
 jobs:
   verify:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/fix/mac-installer-p12-compatibility-1'
     runs-on: macos-26
     steps:
       - name: Check out source
@@ -75,7 +75,7 @@ jobs:
 
   archive:
     needs: verify
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/fix/mac-installer-p12-compatibility-1'
     runs-on: macos-26
     environment: testflight
 
