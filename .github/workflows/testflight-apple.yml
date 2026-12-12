@@ -23,8 +23,9 @@ permissions:
 
 jobs:
   verify:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/diagnose/mac-installer-export-details'
     runs-on: macos-26
+
     steps:
       - name: Check out source
         uses: actions/checkout@v4
@@ -75,7 +76,7 @@ jobs:
 
   archive:
     needs: verify
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/diagnose/mac-installer-export-details'
     runs-on: macos-26
     environment: testflight
 
@@ -158,6 +159,7 @@ jobs:
           APPLE_MACOS_APP_STORE_PROFILE_BASE64: ${{ secrets.APPLE_MACOS_APP_STORE_PROFILE_BASE64 }}
         run: |
           set -euo pipefail
+          umask 077
 
           KEYCHAIN="$RUNNER_TEMP/screenprecise-signing.keychain-db"
           KEYCHAIN_PASSWORD="$(openssl rand -hex 24)"
@@ -188,38 +190,58 @@ jobs:
           echo "Mac installer P12 SHA-256:"
           shasum -a 256 "$RUNNER_TEMP/mac-installer.p12"
 
+          echo "Importing Apple Distribution certificate..."
+
           security import "$RUNNER_TEMP/distribution.p12" \
             -k "$KEYCHAIN" \
             -P "$APPLE_DISTRIBUTION_P12_PASSWORD" \
             -T /usr/bin/codesign \
             -T /usr/bin/security
 
-          echo "Testing Mac installer P12 with OpenSSL..."
+          echo "Testing original Mac installer P12..."
 
-          if openssl pkcs12 \
-            -in "$RUNNER_TEMP/mac-installer.p12" \
-            -passin env:APPLE_MAC_INSTALLER_P12_PASSWORD \
-            -noout >/dev/null 2>&1; then
-            echo "OPENSSL_RESULT=SUCCESS"
-          elif openssl pkcs12 \
-            -legacy \
-            -in "$RUNNER_TEMP/mac-installer.p12" \
-            -passin env:APPLE_MAC_INSTALLER_P12_PASSWORD \
-            -noout >/dev/null 2>&1; then
-            echo "OPENSSL_RESULT=SUCCESS_WITH_LEGACY"
-          else
-            echo "OPENSSL_RESULT=FAILED"
-          fi
-
-          echo "Mac installer P12 encryption details:"
           openssl pkcs12 \
             -in "$RUNNER_TEMP/mac-installer.p12" \
             -passin env:APPLE_MAC_INSTALLER_P12_PASSWORD \
-            -info \
-            -noout 2>&1 |
-            grep -E 'MAC:|Iteration|PKCS7|Shrouded Keybag|Key bag|Certificate bag|Warning' || true
+            -noout
 
-          security import "$RUNNER_TEMP/mac-installer.p12" \
+          EXTRACTED_PEM="$RUNNER_TEMP/mac-installer-extracted.pem"
+          COMPATIBLE_P12="$RUNNER_TEMP/mac-installer-apple-compatible.p12"
+
+          echo "Extracting existing certificate and private key..."
+
+          openssl pkcs12 \
+            -in "$RUNNER_TEMP/mac-installer.p12" \
+            -passin env:APPLE_MAC_INSTALLER_P12_PASSWORD \
+            -nodes \
+            -out "$EXTRACTED_PEM"
+
+          chmod 600 "$EXTRACTED_PEM"
+
+          echo "Repackaging with traditional PKCS12 encryption..."
+
+          openssl pkcs12 -export \
+            -in "$EXTRACTED_PEM" \
+            -out "$COMPATIBLE_P12" \
+            -passout env:APPLE_MAC_INSTALLER_P12_PASSWORD \
+            -keypbe PBE-SHA1-3DES \
+            -certpbe PBE-SHA1-3DES \
+            -macalg sha1 \
+            -iter 2048
+
+          chmod 600 "$COMPATIBLE_P12"
+
+          echo "Checking converted P12..."
+
+          openssl pkcs12 \
+            -in "$COMPATIBLE_P12" \
+            -passin env:APPLE_MAC_INSTALLER_P12_PASSWORD \
+            -info \
+            -noout
+
+          echo "Importing converted Mac installer certificate..."
+
+          security import "$COMPATIBLE_P12" \
             -k "$KEYCHAIN" \
             -P "$APPLE_MAC_INSTALLER_P12_PASSWORD" \
             -T /usr/bin/codesign \
@@ -260,6 +282,94 @@ jobs:
             echo "Mac App Store installer certificate was not imported" >&2
             exit 1
           fi
+
+      - name: Diagnose Apple signing identities and certificates
+        if: always()
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set +e
+          KEYCHAIN="$RUNNER_TEMP/screenprecise-signing.keychain-db"
+          OUT="$RUNNER_TEMP/signing-diagnostics.txt"
+
+          {
+            echo "=========================================="
+            echo "SCREENPRECISE SIGNING DIAGNOSTICS"
+            echo "=========================================="
+            date -u
+
+            echo
+            echo "===== XCODE VERSION ====="
+            xcodebuild -version
+
+            echo
+            echo "===== MACOS VERSION ====="
+            sw_vers
+
+            echo
+            echo "===== KEYCHAIN SEARCH LIST ====="
+            security list-keychains -d user
+
+            echo
+            echo "===== KEYCHAIN STATUS ====="
+            if [[ -f "$KEYCHAIN" ]]; then
+              security show-keychain-info "$KEYCHAIN"
+            else
+              echo "Temporary keychain does not exist."
+            fi
+
+            echo
+            echo "===== CODE SIGNING IDENTITIES ====="
+            security find-identity -v -p codesigning "$KEYCHAIN"
+
+            echo
+            echo "===== ALL IDENTITIES ====="
+            security find-identity -v "$KEYCHAIN"
+
+            echo
+            echo "===== MAC INSTALLER CERTIFICATE RECORDS ====="
+            security find-certificate -a \
+              -c "3rd Party Mac Developer Installer:" \
+              -Z "$KEYCHAIN"
+
+            echo
+            echo "===== MAC INSTALLER CERTIFICATE DETAILS ====="
+            security find-certificate -a -p \
+              -c "3rd Party Mac Developer Installer:" \
+              "$KEYCHAIN" 2>/dev/null |
+              openssl x509 -noout \
+                -subject \
+                -issuer \
+                -serial \
+                -dates \
+                -fingerprint \
+                -sha1
+
+            echo
+            echo "===== APPLE DISTRIBUTION CERTIFICATE ====="
+            security find-certificate -a \
+              -c "Apple Distribution:" \
+              -Z "$KEYCHAIN"
+
+            echo
+            echo "===== EXPECTED TEAM ID ====="
+            echo "Expected Team ID: $APPLE_TEAM_ID"
+            if security find-identity -v "$KEYCHAIN" |
+              grep -F "($APPLE_TEAM_ID)"; then
+              echo "Expected Team ID found."
+            else
+              echo "EXPECTED TEAM ID NOT FOUND."
+            fi
+
+            echo
+            echo "===== CERTIFICATE SUMMARY ====="
+            security find-certificate -a "$KEYCHAIN"
+
+            echo
+            echo "===== DIAGNOSTIC COMPLETE ====="
+          } 2>&1 | tee "$OUT"
+
+          exit 0
 
       - name: Generate Xcode project
         run: |
@@ -339,7 +449,7 @@ jobs:
 
           mkdir -p "$RUNNER_TEMP/export-mac"
 
-          xcodebuild -exportArchive \
+          xcodebuild -verbose -exportArchive \
             -archivePath "$RUNNER_TEMP/ScreenPrecise-macOS.xcarchive" \
             -exportPath "$RUNNER_TEMP/export-mac" \
             -exportOptionsPlist "$RUNNER_TEMP/export-mac.plist" \
@@ -353,7 +463,7 @@ jobs:
 
           mkdir -p "$RUNNER_TEMP/export-ios"
 
-          xcodebuild -exportArchive \
+          xcodebuild -verbose -exportArchive \
             -archivePath "$RUNNER_TEMP/ScreenPrecise-iOS.xcarchive" \
             -exportPath "$RUNNER_TEMP/export-ios" \
             -exportOptionsPlist "$RUNNER_TEMP/export-ios.plist" \
@@ -366,22 +476,40 @@ jobs:
 
           DIAGNOSTICS="$RUNNER_TEMP/export-diagnostics"
           mkdir -p "$DIAGNOSTICS"
-          touch "$RUNNER_TEMP/export-mac.log" "$RUNNER_TEMP/export-ios.log"
-          cp "$RUNNER_TEMP/export-mac.log" "$DIAGNOSTICS/export-mac.log"
-          cp "$RUNNER_TEMP/export-ios.log" "$DIAGNOSTICS/export-ios.log"
+
+          touch "$RUNNER_TEMP/export-mac.log"
+          touch "$RUNNER_TEMP/export-ios.log"
+
+          cp "$RUNNER_TEMP/export-mac.log" \
+            "$DIAGNOSTICS/export-mac.log"
+
+          cp "$RUNNER_TEMP/export-ios.log" \
+            "$DIAGNOSTICS/export-ios.log"
+
+          if [[ -f "$RUNNER_TEMP/signing-diagnostics.txt" ]]; then
+            cp "$RUNNER_TEMP/signing-diagnostics.txt" \
+              "$DIAGNOSTICS/signing-diagnostics.txt"
+          fi
+
+          echo "Collecting Xcode distribution diagnostic bundles..."
 
           BUNDLE_LIST="$DIAGNOSTICS/xcdistributionlogs.txt"
           : > "$BUNDLE_LIST"
+
           bundle_index=0
+
           while IFS= read -r -d '' bundle; do
             bundle_index=$((bundle_index + 1))
             destination="$DIAGNOSTICS/export-$bundle_index-$(basename "$bundle")"
             ditto "$bundle" "$destination"
             printf '%s\n' "$destination" >> "$BUNDLE_LIST"
           done < <(
-            find "$RUNNER_TEMP" "$HOME/Library/Logs" "$HOME/Library/Developer/Xcode/Archives" \
-              -type d -name '*.xcdistributionlogs' -prune -print0 2>/dev/null || true
+            find "$RUNNER_TEMP" "$HOME/Library/Logs" \
+              "$HOME/Library/Developer/Xcode/Archives" \
+              -type d -name '*.xcdistributionlogs' \
+              -prune -print0 2>/dev/null || true
           )
+
           if [[ "$bundle_index" -eq 0 ]]; then
             echo "No .xcdistributionlogs bundles were found." >> "$BUNDLE_LIST"
           fi
@@ -416,6 +544,8 @@ jobs:
           rm -f \
             "$RUNNER_TEMP/distribution.p12" \
             "$RUNNER_TEMP/mac-installer.p12" \
+            "$RUNNER_TEMP/mac-installer-extracted.pem" \
+            "$RUNNER_TEMP/mac-installer-apple-compatible.p12" \
             "$RUNNER_TEMP/ios.mobileprovision" \
             "$RUNNER_TEMP/macos.provisionprofile" \
             "$RUNNER_TEMP/AuthKey.p8"
