@@ -245,7 +245,8 @@ jobs:
             -k "$KEYCHAIN" \
             -P "$APPLE_MAC_INSTALLER_P12_PASSWORD" \
             -T /usr/bin/codesign \
-            -T /usr/bin/security
+            -T /usr/bin/security \
+            -T /usr/bin/productbuild
 
           security set-key-partition-list \
             -S apple-tool:,apple: \
