@@ -47,7 +47,7 @@ class ExportOptionsTests(unittest.TestCase):
         })
         self.assertEqual(
             options["installerSigningCertificate"],
-            "3rd Party Mac Developer Installer: ABCDE12345",
+            "9B994745F5857BC809C00FC061B0E42353D1C849",
         )
         self.assertNotIn("authenticationKeyPath", options)
 
@@ -149,7 +149,7 @@ class WorkflowContractTests(unittest.TestCase):
             "name: Validate protected signing inputs",
             "name: Install signing assets in an ephemeral keychain",
             "security import \"$RUNNER_TEMP/distribution.p12\"",
-            "security import \"$RUNNER_TEMP/mac-installer.p12\"",
+            "security import \"$COMPATIBLE_P12\"",
             "security cms -D -i \"$RUNNER_TEMP/ios.mobileprovision\"",
             "security cms -D -i \"$RUNNER_TEMP/macos.provisionprofile\"",
             "python3 scripts/validate_provisioning_profiles.py",
@@ -162,6 +162,8 @@ class WorkflowContractTests(unittest.TestCase):
             "python3 scripts/generate_appstore_export_options.py",
             "name: Export signed macOS archive",
             "name: Export signed iOS archive",
+            "name: Validate exported packages",
+            "python3 scripts/validate_macos_package.py",
             "name: Collect signed export diagnostics",
             "name: Upload signed export diagnostics",
             "name: Upload signed exports as short-lived artifacts",
@@ -190,6 +192,7 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("if: ${{ !inputs.upload_to_testflight }}", self.workflow)
         self.assertIn("on:\n  workflow_dispatch:", self.workflow)
         self.assertIn("environment: testflight", self.workflow)
+        self.assertIn("if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/screenprecise-macos-testflight-fix'", self.workflow)
         self.assertGreaterEqual(self.workflow.count("if: github.ref == 'refs/heads/main'"), 2)
 
     def test_signing_documentation_matches_team_id_secret_reference(self) -> None:
