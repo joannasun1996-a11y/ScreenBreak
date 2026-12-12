@@ -46,7 +46,9 @@ def build_options(
     }
 
     if platform == "macos":
-        options["installerSigningCertificate"] = "Mac Installer Distribution"
+        options["installerSigningCertificate"] = (
+    "9B994745F5857BC809C00FC061B0E42353D1C849"
+)
 
     if destination == "upload":
         if not all(
