@@ -1,3 +1,4 @@
+
 """Regression tests for signed archive export settings and workflow completeness."""
 
 from __future__ import annotations
@@ -149,7 +150,12 @@ class WorkflowContractTests(unittest.TestCase):
             "name: Validate protected signing inputs",
             "name: Install signing assets in an ephemeral keychain",
             "security import \"$RUNNER_TEMP/distribution.p12\"",
-            "security import \"$RUNNER_TEMP/mac-installer.p12\"",
+            'COMPATIBLE_P12="$RUNNER_TEMP/mac-installer-apple-compatible.p12"',
+            "openssl pkcs12 -export",
+            "-keypbe PBE-SHA1-3DES",
+            "-certpbe PBE-SHA1-3DES",
+            "-macalg sha1",
+            'security import "$COMPATIBLE_P12"',
             "security cms -D -i \"$RUNNER_TEMP/ios.mobileprovision\"",
             "security cms -D -i \"$RUNNER_TEMP/macos.provisionprofile\"",
             "python3 scripts/validate_provisioning_profiles.py",
@@ -166,6 +172,8 @@ class WorkflowContractTests(unittest.TestCase):
             "name: Upload signed export diagnostics",
             "name: Upload signed exports as short-lived artifacts",
             "name: Clean temporary signing material",
+            '"$RUNNER_TEMP/mac-installer-extracted.pem"',
+            '"$RUNNER_TEMP/mac-installer-apple-compatible.p12"',
         )
         for item in required:
             with self.subTest(item=item):
