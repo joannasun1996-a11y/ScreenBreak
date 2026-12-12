@@ -211,6 +211,14 @@ jobs:
             echo "OPENSSL_RESULT=FAILED"
           fi
 
+          echo "Mac installer P12 encryption details:"
+          openssl pkcs12 \
+            -in "$RUNNER_TEMP/mac-installer.p12" \
+            -passin env:APPLE_MAC_INSTALLER_P12_PASSWORD \
+            -info \
+            -noout 2>&1 |
+            grep -E 'MAC:|Iteration|PKCS7|Shrouded Keybag|Key bag|Certificate bag|Warning' || true
+
           security import "$RUNNER_TEMP/mac-installer.p12" \
             -k "$KEYCHAIN" \
             -P "$APPLE_MAC_INSTALLER_P12_PASSWORD" \
@@ -351,7 +359,6 @@ jobs:
             -exportOptionsPlist "$RUNNER_TEMP/export-ios.plist" \
             2>&1 | tee "$RUNNER_TEMP/export-ios.log"
 
-
       - name: Collect signed export diagnostics
         if: always()
         run: |
@@ -387,8 +394,6 @@ jobs:
           path: ${{ runner.temp }}/export-diagnostics/
           retention-days: 3
           if-no-files-found: error
-
-
 
       - name: Upload signed exports as short-lived artifacts
         if: ${{ !inputs.upload_to_testflight }}
