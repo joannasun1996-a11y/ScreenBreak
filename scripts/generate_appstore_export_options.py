@@ -1,3 +1,4 @@
+
 #!/usr/bin/env python3
 """Generate platform-specific, manually signed App Store export plists."""
 
@@ -43,14 +44,17 @@ def build_options(
         "manageAppVersionAndBuildNumber": False,
         "provisioningProfiles": {BUNDLE_ID: profile},
     }
+
     if platform == "macos":
-        options["installerSigningCertificate"] = (
-            f"3rd Party Mac Developer Installer: {team_id}"
-        )
+        options["installerSigningCertificate"] = "Mac Installer Distribution"
 
     if destination == "upload":
-        if not all((authentication_key_path, authentication_key_id, authentication_issuer_id)):
-            raise ValueError("Upload destination requires the App Store Connect API key details")
+        if not all(
+            (authentication_key_path, authentication_key_id, authentication_issuer_id)
+        ):
+            raise ValueError(
+                "Upload destination requires the App Store Connect API key details"
+            )
         options.update(
             authenticationKeyPath=authentication_key_path,
             authenticationKeyID=authentication_key_id,
@@ -66,15 +70,21 @@ def main() -> int:
     ios_profile = os.environ["APPLE_IOS_PROFILE_NAME"]
     macos_profile = os.environ["APPLE_MACOS_PROFILE_NAME"]
     upload_value = os.environ.get("UPLOAD_TO_TESTFLIGHT", "false").lower()
+
     if upload_value not in {"true", "false"}:
         raise ValueError("UPLOAD_TO_TESTFLIGHT must be true or false")
+
     destination = "upload" if upload_value == "true" else "export"
 
     key_path = str(runner_temp / "AuthKey.p8") if destination == "upload" else ""
+
     if destination == "upload" and not pathlib.Path(key_path).is_file():
         raise ValueError("The App Store Connect API key file was not prepared")
 
-    for platform, filename in (("macos", "export-mac.plist"), ("ios", "export-ios.plist")):
+    for platform, filename in (
+        ("macos", "export-mac.plist"),
+        ("ios", "export-ios.plist"),
+    ):
         options = build_options(
             platform,
             team_id=team_id,
@@ -85,13 +95,19 @@ def main() -> int:
             authentication_key_id=os.environ.get("APP_STORE_CONNECT_KEY_ID", ""),
             authentication_issuer_id=os.environ.get("APP_STORE_CONNECT_ISSUER_ID", ""),
         )
+
         output = runner_temp / filename
+
         with output.open("wb") as plist_file:
             plistlib.dump(options, plist_file, sort_keys=True)
+
         # Read back the exact bytes that xcodebuild will consume.
         with output.open("rb") as plist_file:
             if plistlib.load(plist_file) != options:
-                raise ValueError(f"Generated property list did not validate: {filename}")
+                raise ValueError(
+                    f"Generated property list did not validate: {filename}"
+                )
+
         print(f"Generated and validated {output}")
 
     return 0
