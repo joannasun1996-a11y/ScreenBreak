@@ -75,3 +75,10 @@ If Apple rejects an archive because the app's platform records, profile platform
 ## What this change does not verify
 
 No Apple Developer account, App Store Connect app record, certificates, profiles, API key, GitHub Actions environment, agreements, or secrets were accessible to this repository inspection. Their existence and validity are therefore **unknown** until the account holder checks them. No certificate or private key is in source control. Neither signed build nor TestFlight upload was attempted, and no App Store release/review was submitted. The current CI run only verifies unsigned builds unless a future protected manual workflow run is approved and supplied with the missing signing assets.
+
+
+## macOS package and launch verification
+
+Before preserving or uploading a macOS export, the signed workflow verifies the installer package signature, expands the package, and checks that it contains exactly one `ScreenPrecise.app` with bundle identifier `com.screenprecise.app`, macOS platform metadata, the configured minimum macOS version, a present executable, both `arm64` and `x86_64` architectures, and a valid Apple Distribution code signature for the expected team. These checks catch malformed or wrong-platform exports, but they cannot prove that the app launches on a physical Mac or that camera permission works there.
+
+The previous main-branch signed workflow failure was an installer certificate PKCS#12 import error. A later PR #20 workflow run passed signing and export. No Mac crash log or physical-device launch result was available in those workflow records, so the cause of the earlier TestFlight launch failure remains unconfirmed. After a no-upload signed run, install the exported build through TestFlight on the affected Mac and verify first launch, camera authorization, login-item preference, and relaunch after sleep. If it fails to open, collect the Mac crash report and Console logs for the app before diagnosing further.

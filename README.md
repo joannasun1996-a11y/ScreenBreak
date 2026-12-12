@@ -1,16 +1,16 @@
-# ScreenBreak
+# ScreenPrecise
 
 ## ScreenPrecise for Mac and iPhone
 
-Native SwiftUI apps for iPhone and Mac are being prepared on the [`feature/free-unlimited-screenprecise`](https://github.com/joannasun1996-a11y/ScreenBreak/tree/feature/free-unlimited-screenprecise) branch. See [Apple app setup and build notes](APPLE.md). The Apple apps use the ScreenPrecise name and bundle ID `com.screenprecise.app`; the existing Windows app and installer remain available below.
+Native SwiftUI apps for iPhone and Mac are maintained in this repository. See [Apple app setup and build notes](APPLE.md). The Apple apps use the ScreenPrecise name and bundle ID `com.screenprecise.app`; the existing Windows app and installer remain available below.
 
 ## Install on Windows
 
-**[Download ScreenBreak for Windows](https://github.com/joannasun1996-a11y/ScreenBreak/releases/latest/download/ScreenBreak-Setup.exe)**
+**[Download ScreenPrecise for Windows](https://github.com/joannasun1996-a11y/ScreenBreak/releases/latest/download/ScreenBreak-Setup.exe)**
 
-Download ScreenBreak-Setup.exe and open it. The installer includes ScreenBreak and its Python dependencies; Python and pip do not need to be installed separately. This build is for 64-bit Windows.
+Download ScreenBreak-Setup.exe and open it. The existing Windows installer retains its current filename and app data. The installer includes the Windows app and its Python dependencies; Python and pip do not need to be installed separately. This build is for 64-bit Windows.
 
-The installer offers a desktop shortcut and starts ScreenBreak after installation. ScreenBreak can be removed from Windows Settings > Apps.
+The installer offers a desktop shortcut and starts the Windows app after installation. It can be removed from Windows Settings > Apps.
 
 ## Download troubleshooting
 
