@@ -194,6 +194,23 @@ jobs:
             -T /usr/bin/codesign \
             -T /usr/bin/security
 
+          echo "Testing Mac installer P12 with OpenSSL..."
+
+          if openssl pkcs12 \
+            -in "$RUNNER_TEMP/mac-installer.p12" \
+            -passin env:APPLE_MAC_INSTALLER_P12_PASSWORD \
+            -noout >/dev/null 2>&1; then
+            echo "OPENSSL_RESULT=SUCCESS"
+          elif openssl pkcs12 \
+            -legacy \
+            -in "$RUNNER_TEMP/mac-installer.p12" \
+            -passin env:APPLE_MAC_INSTALLER_P12_PASSWORD \
+            -noout >/dev/null 2>&1; then
+            echo "OPENSSL_RESULT=SUCCESS_WITH_LEGACY"
+          else
+            echo "OPENSSL_RESULT=FAILED"
+          fi
+
           security import "$RUNNER_TEMP/mac-installer.p12" \
             -k "$KEYCHAIN" \
             -P "$APPLE_MAC_INSTALLER_P12_PASSWORD" \
