@@ -1,0 +1,28 @@
+# Python and packaging output
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+/build/
+/dist/
+/dist-installer/
+*.spec
+
+# Generated Xcode and SwiftPM files
+.DS_Store
+/ScreenPrecise.xcodeproj/
+DerivedData/
+*.xcuserstate
+xcuserdata/
+.build/
+
+# Local Apple signing material and build products
+*.p12
+*.p8
+*.mobileprovision
+*.provisionprofile
+*.keychain
+*.keychain-db
+*.xcarchive/
+*.ipa
+*.pkg
