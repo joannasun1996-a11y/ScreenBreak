@@ -47,7 +47,7 @@ class ExportOptionsTests(unittest.TestCase):
         })
         self.assertEqual(
             options["installerSigningCertificate"],
-            "3rd Party Mac Developer Installer: ABCDE12345",
+            "9B994745F5857BC809C00FC061B0E42353D1C849",
         )
         self.assertNotIn("authenticationKeyPath", options)
 
@@ -149,7 +149,7 @@ class WorkflowContractTests(unittest.TestCase):
             "name: Validate protected signing inputs",
             "name: Install signing assets in an ephemeral keychain",
             "security import \"$RUNNER_TEMP/distribution.p12\"",
-            "security import \"$RUNNER_TEMP/mac-installer.p12\"",
+            "security import \"$COMPATIBLE_P12\"",
             "security cms -D -i \"$RUNNER_TEMP/ios.mobileprovision\"",
             "security cms -D -i \"$RUNNER_TEMP/macos.provisionprofile\"",
             "python3 scripts/validate_provisioning_profiles.py",
