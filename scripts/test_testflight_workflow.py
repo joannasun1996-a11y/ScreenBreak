@@ -47,7 +47,7 @@ class ExportOptionsTests(unittest.TestCase):
         })
         self.assertEqual(
             options["installerSigningCertificate"],
-            "3rd Party Mac Developer Installer: ABCDE12345",
+            "Mac Installer Distribution",
         )
         self.assertNotIn("authenticationKeyPath", options)
 
