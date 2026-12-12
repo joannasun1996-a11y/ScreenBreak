@@ -505,9 +505,10 @@ jobs:
             printf '%s\n' "$destination" >> "$BUNDLE_LIST"
           done < <(
             find "$RUNNER_TEMP" "$HOME/Library/Logs" \
-              "$HOME/Library/Developer/Xcode/Archives" \
-              -type d -name '*.xcdistributionlogs' \
-              -prune -print0 2>/dev/null || true
+  "$HOME/Library/Developer/Xcode/Archives" \
+  /var/folders \
+  -type d -name '*.xcdistributionlogs' \
+  -prune -print0 2>/dev/null || true
           )
 
           if [[ "$bundle_index" -eq 0 ]]; then
