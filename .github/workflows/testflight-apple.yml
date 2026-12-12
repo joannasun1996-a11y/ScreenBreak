@@ -185,6 +185,9 @@ jobs:
               )
           PY
 
+          echo "Mac installer P12 SHA-256:"
+          shasum -a 256 "$RUNNER_TEMP/mac-installer.p12"
+
           security import "$RUNNER_TEMP/distribution.p12" \
             -k "$KEYCHAIN" \
             -P "$APPLE_DISTRIBUTION_P12_PASSWORD" \
