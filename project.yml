@@ -72,6 +72,7 @@ targets:
         ENABLE_APP_SANDBOX[sdk=macosx*]: YES
         ENABLE_HARDENED_RUNTIME[sdk=macosx*]: YES
         SUPPORTS_MACCATALYST: NO
+        "INFOPLIST_KEY_LSApplicationCategoryType[sdk=macosx*]": public.app-category.productivity
       configs:
         AppStore:
           # Keep signing explicit at the app target so generated SDK defaults cannot select Mac Development.
