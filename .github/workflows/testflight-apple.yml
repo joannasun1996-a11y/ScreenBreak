@@ -475,10 +475,13 @@ jobs:
             cp "$RUNNER_TEMP/signing-diagnostics.txt" "$DIAGNOSTICS/signing-diagnostics.txt"
           fi
 
-          find "$RUNNER_TEMP" "$HOME/Library/Logs" \
-            -type d -name '*.xcdistributionlogs' -prune \
-            -exec ditto {} "$DIAGNOSTICS/$(basename {}).xcdistributionlogs" \; \
-            2>/dev/null || true
+          bundle_index=0
+          while IFS= read -r -d '' bundle; do
+            bundle_name="$(basename "$bundle")"
+            ditto "$bundle" "$DIAGNOSTICS/${bundle_index}-${bundle_name}"
+            bundle_index=$((bundle_index + 1))
+          done < <(find "$RUNNER_TEMP" "$HOME/Library/Logs" \
+            -type d -name '*.xcdistributionlogs' -prune -print0 2>/dev/null || true)
 
       - name: Upload signed export diagnostics
         if: always()

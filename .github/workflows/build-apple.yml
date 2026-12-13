@@ -2,7 +2,7 @@ name: Build Apple apps
 
 on:
   push:
-    branches: [main, feature/screenprecise-apple, feature/screenprecise-parity, feature/screenprecise-testflight, feature/free-unlimited-screenprecise]
+    branches: [main, feature/screenprecise-apple, feature/screenprecise-parity, feature/screenprecise-testflight, feature/free-unlimited-screenprecise, feature/screenprecise-macos-testflight-fix, fix/screenprecise-core-camera-reports]
   pull_request:
     branches: [main]
   workflow_dispatch:
