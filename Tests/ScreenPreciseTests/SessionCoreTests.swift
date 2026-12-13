@@ -60,7 +60,7 @@ final class SessionCoreTests: XCTestCase {
         XCTAssertEqual(session.breaksCompleted, 1)
         _ = session.tick(seconds: 1, looking: true)
         _ = session.tick(seconds: 8, looking: false)
-        XCTAssertEqual(session.breaksCompleted, 1)
+        XCTAssertEqual(session.breaksCompleted, 2, "A later full away period completes a second ordinary break")
         XCTAssertEqual(session.focusSeconds, 0)
     }
 
@@ -90,7 +90,7 @@ final class SessionCoreTests: XCTestCase {
         _ = session.tick(seconds: 3, looking: false)
         _ = session.tick(seconds: 1, looking: true) // stable return confirms the first reset
         _ = session.tick(seconds: 4, looking: true)
-        XCTAssertEqual(session.focusSeconds, 4)
+        XCTAssertEqual(session.focusSeconds, 5, "The stable return interval contributes to the new focus period")
         _ = session.tick(seconds: 3, looking: false)
         XCTAssertEqual(session.focusSeconds, 0)
         XCTAssertEqual(session.breaksCompleted, 2)

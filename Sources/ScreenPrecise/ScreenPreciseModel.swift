@@ -308,7 +308,9 @@ import ServiceManagement
             let settings = await center.notificationSettings()
             var authorized = settings.authorizationStatus == .authorized
                 || settings.authorizationStatus == .provisional
-                || settings.authorizationStatus == .ephemeral
+            #if os(iOS)
+            authorized = authorized || settings.authorizationStatus == .ephemeral
+            #endif
             if settings.authorizationStatus == .notDetermined {
                 authorized = (try? await center.requestAuthorization(options: [.alert, .sound])) ?? false
             }
