@@ -179,9 +179,11 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn('2>&1 | tee "$RUNNER_TEMP/export-ios.log"', self.workflow)
         self.assertGreaterEqual(self.workflow.count("if: always()"), 2)
         self.assertIn("-type d -name '*.xcdistributionlogs'", self.workflow)
+        self.assertIn("while IFS= read -r -d '' bundle", self.workflow)
+        self.assertIn('ditto "$bundle" "$DIAGNOSTICS/${bundle_index}-${bundle_name}"', self.workflow)
+        self.assertIn("-print0 2>/dev/null || true)", self.workflow)
         self.assertIn("retention-days: 3", self.workflow)
         self.assertIn('set -euo pipefail', self.workflow)
-        self.assertNotIn("path.chm      - name:", self.workflow)
 
     def test_testflight_upload_remains_opt_in(self) -> None:
         self.assertRegex(

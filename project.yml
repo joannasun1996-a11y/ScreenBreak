@@ -17,6 +17,7 @@ targets:
     sources:
       - path: Sources/ScreenPrecise/SessionCore.swift
       - path: Sources/ScreenPrecise/ReportFeatures.swift
+      - path: Sources/ScreenPrecise/AttentionClassification.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.screenprecise.app.core
@@ -38,7 +39,7 @@ targets:
         - ScreenPreciseCoreTests
     sources:
       - path: Sources/ScreenPrecise
-        excludes: [SessionCore.swift, ReportFeatures.swift]
+        excludes: [SessionCore.swift, ReportFeatures.swift, AttentionClassification.swift]
     dependencies:
       - target: ScreenPreciseCore
     info:

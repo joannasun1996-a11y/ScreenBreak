@@ -47,8 +47,18 @@ public struct DailyReport: Codable, Identifiable, Equatable {
     public var day: String
     public var segments: [ActivitySegment]
     public var breaksCompleted: Int
-    public init(day: String, segments: [ActivitySegment] = [], breaksCompleted: Int = 0) {
+    public var strikes: Int
+    public init(day: String, segments: [ActivitySegment] = [], breaksCompleted: Int = 0, strikes: Int = 0) {
         self.day = day; self.segments = segments; self.breaksCompleted = breaksCompleted
+        self.strikes = max(0, strikes)
+    }
+    private enum CodingKeys: String, CodingKey { case day, segments, breaksCompleted, strikes }
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        day = try values.decode(String.self, forKey: .day)
+        segments = try values.decodeIfPresent([ActivitySegment].self, forKey: .segments) ?? []
+        breaksCompleted = max(0, try values.decodeIfPresent(Int.self, forKey: .breaksCompleted) ?? 0)
+        strikes = max(0, try values.decodeIfPresent(Int.self, forKey: .strikes) ?? 0)
     }
     public func total(for kind: ActivityKind) -> TimeInterval {
         segments.filter { $0.kind == kind }.reduce(0) { $0 + $1.duration }
@@ -98,6 +108,13 @@ public struct DailyReportLedger {
         else { reports.append(DailyReport(day: key, breaksCompleted: 1)) }
         normalize()
     }
+    public mutating func recordStrike(at date: Date, count: Int = 1) {
+        guard count > 0 else { return }
+        let key = Self.dayKey(date, calendar: calendar)
+        if let index = reports.firstIndex(where: { $0.day == key }) { reports[index].strikes += count }
+        else { reports.append(DailyReport(day: key, strikes: count)) }
+        normalize()
+    }
     private mutating func normalize() { reports.sort { $0.day > $1.day } }
     private static func dayKey(_ date: Date, calendar: Calendar) -> String {
         let parts = calendar.dateComponents([.year, .month, .day], from: date)
@@ -128,6 +145,18 @@ public enum DailyReportPersistence {
 }
 
 public enum SessionPhase: String, Codable, Equatable { case stopped, focusing, breakRequired, resting }
+public enum BreakNotificationPolicy {
+    public static func shouldSchedule(previousPhase: SessionPhase, currentPhase: SessionPhase,
+                                      sessionIsRunning: Bool) -> Bool {
+        sessionIsRunning && previousPhase == .focusing && currentPhase == .breakRequired
+    }
+
+    public static func shouldCancel(sessionIsRunning: Bool, previousBreakCount: Int,
+                                    currentBreakCount: Int) -> Bool {
+        !sessionIsRunning || currentBreakCount > previousBreakCount
+    }
+}
+
 public struct SessionEngine: Codable {
     public private(set) var phase: SessionPhase = .stopped
     public private(set) var focusSeconds: TimeInterval = 0
@@ -145,7 +174,7 @@ public struct SessionEngine: Codable {
     private var awayResetDone = false
     private var awayLookConfirm: TimeInterval = 0
     private var awayResetEventPending = false
-    private var isCountingPostAwayFocus = false
+    private var strikeEventsPending = 0
     public var focusLimit: TimeInterval
     public var breakDuration: TimeInterval
     public init(focusLimit: TimeInterval = 7_200, breakDuration: TimeInterval = 600) {
@@ -155,7 +184,7 @@ public struct SessionEngine: Codable {
         case phase, focusSeconds, restSeconds, breaksCompleted, strikes, breakExtension
         case lookRun, awayRun, settleRemaining, lookSincePenalty, lookSincePenaltyAtLastPenalty
         case glanceCounted, prolongedLookHandled, awayResetDone, awayLookConfirm, awayResetEventPending
-        case focusLimit, breakDuration, isCountingPostAwayFocus
+        case focusLimit, breakDuration, strikeEventsPending
     }
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -175,7 +204,7 @@ public struct SessionEngine: Codable {
         awayResetDone = try values.decodeIfPresent(Bool.self, forKey: .awayResetDone) ?? false
         awayLookConfirm = try values.decodeIfPresent(TimeInterval.self, forKey: .awayLookConfirm) ?? 0
         awayResetEventPending = try values.decodeIfPresent(Bool.self, forKey: .awayResetEventPending) ?? false
-        isCountingPostAwayFocus = try values.decodeIfPresent(Bool.self, forKey: .isCountingPostAwayFocus) ?? false
+        strikeEventsPending = max(0, try values.decodeIfPresent(Int.self, forKey: .strikeEventsPending) ?? 0)
         focusLimit = max(1, try values.decodeIfPresent(TimeInterval.self, forKey: .focusLimit) ?? 7_200)
         breakDuration = max(1, try values.decodeIfPresent(TimeInterval.self, forKey: .breakDuration) ?? 600)
     }
@@ -187,7 +216,7 @@ public struct SessionEngine: Codable {
         lookSincePenaltyAtLastPenalty = 0
         awayResetDone = false; awayLookConfirm = 0
         awayResetEventPending = false
-        isCountingPostAwayFocus = false
+        strikeEventsPending = 0
         glanceCounted = false; prolongedLookHandled = false; phase = .focusing
     }
     /// Unknown camera time never counts as focus or break time.
@@ -202,21 +231,23 @@ public struct SessionEngine: Codable {
         if phase == .focusing {
             if looking {
                 awayLookConfirm += seconds
-                if awayResetDone && awayLookConfirm >= 0.35 { isCountingPostAwayFocus = true }
-                if awayLookConfirm >= 0.35 && !awayResetDone {
+                if awayLookConfirm >= 0.35 {
+                    // A stable return ends this away run. It also allows a later
+                    // complete away period to reset focus again. A brief glance
+                    // never erases focus accumulated after a prior reset.
                     awayRun = 0
+                    awayResetDone = false
                     awayResetEventPending = false
                 }
                 focusSeconds += seconds
                 if focusSeconds >= focusLimit {
                     phase = .breakRequired; restSeconds = 0; lookRun = 0
-                    awayResetDone = false; isCountingPostAwayFocus = false; awayRun = 0
+                    awayResetDone = false; awayRun = 0
                 }
                 return .screen
             }
             awayLookConfirm = 0
             if awayResetDone {
-                if isCountingPostAwayFocus { focusSeconds = 0; isCountingPostAwayFocus = false }
                 return .away
             }
             awayRun += seconds
@@ -224,7 +255,6 @@ public struct SessionEngine: Codable {
                 let extraAway = awayRun - breakDuration
                 focusSeconds = 0; awayRun = extraAway; breaksCompleted += 1; awayResetEventPending = true
                 awayResetDone = true
-                isCountingPostAwayFocus = false
                 return .breakTime
             }
             return .away
@@ -254,6 +284,7 @@ public struct SessionEngine: Codable {
             }
             if lookRun >= 1 && !glanceCounted {
                 strikes += 1; glanceCounted = true
+                strikeEventsPending += 1
                 if strikes >= 3 {
                     breakExtension += 2 * max(0, lookSincePenalty - lookSincePenaltyAtLastPenalty)
                     lookSincePenaltyAtLastPenalty = lookSincePenalty
@@ -295,20 +326,23 @@ public struct SessionEngine: Codable {
         awayResetEventPending = false
         return pending
     }
-    public mutating func recordUntrackedInterval(_ seconds: TimeInterval) {
+    public mutating func recordUntrackedInterval(_ seconds: TimeInterval, qualifiesAsRest: Bool = false) {
         guard phase != .stopped, seconds.isFinite, seconds > 0 else { return }
-        let oldPhase = phase
         guard phase == .focusing || phase == .breakRequired || phase == .resting else { return }
-        if oldPhase == .focusing, awayResetDone, isCountingPostAwayFocus {
-            focusSeconds = 0; isCountingPostAwayFocus = false
-            return
-        }
-        if oldPhase == .breakRequired || oldPhase == .resting {
+        // Unknown camera/background time is never proof of a break. The model
+        // opts in only for a wall-clock interval corroborated as system sleep.
+        guard qualifiesAsRest else { return }
+        if phase == .breakRequired || phase == .resting {
             let required = breakDuration + breakExtension
-            if seconds >= required {
+            let remaining = max(0, required - restSeconds)
+            if seconds >= remaining {
                 completeRequiredBreak()
-                focusSeconds = max(0, seconds - required)
                 awayResetEventPending = false
+            } else {
+                settleRemaining = 0
+                phase = .resting
+                restSeconds += seconds
+                awayRun += seconds
             }
             return
         }
@@ -322,22 +356,22 @@ public struct SessionEngine: Codable {
             // Missing camera time can reset the focus streak, but cannot prove that
             // the user completed an intentional break.
             focusSeconds = 0; awayRun = extraAway; awayResetDone = true; awayResetEventPending = true
-            isCountingPostAwayFocus = false
         }
     }
     public mutating func setDurations(focusLimit: TimeInterval, breakDuration: TimeInterval) {
         self.focusLimit = max(1, focusLimit)
         self.breakDuration = max(1, breakDuration)
     }
-    public mutating func recordRequiredBreakCompletedDuringInterruption() {
-        guard phase == .breakRequired || phase == .resting else { return }
-        completeRequiredBreak()
+    public mutating func takeStrikeEvents() -> Int {
+        let pending = strikeEventsPending
+        strikeEventsPending = 0
+        return pending
     }
     private mutating func completeRequiredBreak() {
         phase = .focusing; focusSeconds = 0; restSeconds = 0; breakExtension = 0; awayRun = 0
         strikes = 0; lookSincePenalty = 0; lookSincePenaltyAtLastPenalty = 0; lookRun = 0
         settleRemaining = 0; glanceCounted = false; prolongedLookHandled = false
-        awayResetDone = false; awayLookConfirm = 0; isCountingPostAwayFocus = false
+        awayResetDone = false; awayLookConfirm = 0; strikeEventsPending = 0
         awayResetEventPending = false
         breaksCompleted += 1
     }

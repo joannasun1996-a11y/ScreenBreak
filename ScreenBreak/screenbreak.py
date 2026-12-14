@@ -370,7 +370,7 @@ def build_period_report_html(dates, per_day, settings):
     first = datetime.strptime(dates[0], "%Y-%m-%d").strftime("%B %d")
     last = datetime.strptime(dates[-1], "%Y-%m-%d").strftime("%B %d, %Y")
     return (f'<div style="font-family:Segoe UI,Arial,sans-serif;color:#172B4D;max-width:680px;">'
-            f'<h2 style="margin:0 0 4px;">ScreenBreak {period} report \u2014 {name}</h2>'
+            f'<h2 style="margin:0 0 4px;">ScreenPrecise {period} report \u2014 {name}</h2>'
             f'<div style="color:#62748A;font-size:13px;margin-bottom:12px;">{first} \u2013 {last}</div>'
             f'<table style="border-collapse:collapse;width:100%;font-size:14px;">'
             f'<tr><th style="{head}text-align:left;">Day</th>'
@@ -676,7 +676,7 @@ def build_all_reports_bundle_html(all_days, settings):
     } for d in all_days]
     script = _ALL_BUNDLE_JS.replace("__DATA__", json.dumps(data))
     return f'''<!DOCTYPE html>
-<html><head><meta charset="utf-8"><title>ScreenBreak — all reports — {name}</title>
+<html><head><meta charset="utf-8"><title>ScreenPrecise — all reports — {name}</title>
 <style>body{{font-family:Segoe UI,Arial,sans-serif;background:#F4F7FB;color:#172B4D;margin:0;padding:24px;}}
 .card{{background:#fff;border-radius:12px;padding:20px 24px;margin:0 auto 16px;max-width:760px;box-shadow:0 1px 4px rgba(0,0,0,.08);}}
 input{{width:100%;box-sizing:border-box;font-size:14px;padding:8px 10px;border:1px solid #CBD5E1;border-radius:8px;}}</style>
@@ -693,7 +693,7 @@ input{{width:100%;box-sizing:border-box;font-size:14px;padding:8px 10px;border:1
 
 def build_period_report_text(dates, per_day, settings):
     name = (settings.get("report_name") or "").strip() or "Student"
-    lines = [f"ScreenBreak {report_period_name(len(dates))} report \u2014 {name} \u2014 "
+    lines = [f"ScreenPrecise {report_period_name(len(dates))} report \u2014 {name} \u2014 "
              f"{dates[0]} to {dates[-1]}", ""]
     sums = {"screen": 0.0, "away": 0.0, "break": 0.0}
     for d in dates:
@@ -933,7 +933,7 @@ def log_error(message):
             f.write(line)
     except Exception:
         pass
-    print(f"ScreenBreak: {message}", file=sys.stderr)
+    print(f"ScreenPrecise: {message}", file=sys.stderr)
 # Settings are stored in seconds internally, plus the display unit
 # the user picked for each one. Legacy minute keys are kept in the
 # saved file too, so an older ScreenBreak can still read it (it will
@@ -1131,7 +1131,7 @@ def _write_settings_backup(settings):
         os.replace(tmp, SETTINGS_BACKUP_FILE)
         return True
     except Exception as exc:
-        print(f"ScreenBreak: could not save settings backup to {SETTINGS_BACKUP_FILE}: {exc}",
+        print(f"ScreenPrecise: could not save settings backup to {SETTINGS_BACKUP_FILE}: {exc}",
               file=sys.stderr)
         traceback.print_exc()
         return False
@@ -1153,7 +1153,7 @@ def load_data():
             "welcomed": False,
         }
     except Exception as exc:
-        print(f"ScreenBreak: could not read data file: {exc}", file=sys.stderr)
+        print(f"ScreenPrecise: could not read data file: {exc}", file=sys.stderr)
         return {
             "looking_seconds": 0.0, "break_required": False, "away_seconds": 0.0,
             "last_saved": time.time(), "settings": _settings_with_backup(),
@@ -1193,10 +1193,10 @@ def load_data():
             backup = DATA_FILE.with_name(
                 f"screenbreak_data.corrupt-{int(time.time())}.json")
             backup.write_text(raw, encoding="utf-8")
-            print(f"ScreenBreak: corrupt data file backed up to {backup}: {exc}",
+            print(f"ScreenPrecise: corrupt data file backed up to {backup}: {exc}",
                   file=sys.stderr)
         except Exception:
-            print(f"ScreenBreak: corrupt data file, could not back up: {exc}",
+            print(f"ScreenPrecise: corrupt data file, could not back up: {exc}",
                   file=sys.stderr)
         return {
             "looking_seconds": 0.0, "break_required": False, "away_seconds": 0.0,
@@ -1245,7 +1245,7 @@ def save_data(state):
     except Exception as exc:
         # Never swallow this silently again — the original bug hid
         # for exactly this reason.
-        print(f"ScreenBreak: could not save data to {DATA_FILE}: {exc}",
+        print(f"ScreenPrecise: could not save data to {DATA_FILE}: {exc}",
               file=sys.stderr)
         traceback.print_exc()
         return False
@@ -1729,10 +1729,10 @@ def build_report_html(date_str, settings, totals, day, open_segment=None, email_
     # feature remains available inside ScreenBreak.
     all_reports_html = ""
     return f"""<!DOCTYPE html>
-<html><head><meta charset="utf-8">{live_head}<title>ScreenBreak daily report — {name} — {date_str}</title>
+<html><head><meta charset="utf-8">{live_head}<title>ScreenPrecise daily report — {name} — {date_str}</title>
 <style>
 {_REPORT_CSS}</style></head><body>
-<div class="card"><h1>ScreenBreak daily report — {name}</h1>
+<div class="card"><h1>ScreenPrecise daily report — {name}</h1>
 <div class="sub">{date_str} &bull; generated {generated} &bull; green = looking at screen, red = looked away for less than the break time (when it lasts at least 2 seconds), blue = away for a full break (screen time reset to 0), grey = not tracked, pale grey = app was off</div>
 <div style="margin-top:6px;">{live_badge}</div>
 <div class="summary">{summary}</div>
@@ -1757,7 +1757,7 @@ def build_report_html(date_str, settings, totals, day, open_segment=None, email_
 
 def build_report_text(date_str, settings, totals, day):
     name = (settings.get("report_name") or "").strip() or "Student"
-    return (f"ScreenBreak daily report — {name} — {date_str}\n"
+    return (f"ScreenPrecise daily report — {name} — {date_str}\n"
             f"Looking at screen: {format_duration(totals['screen'])}\n"
             f"Distracted (looking away): {format_duration(totals['away'])}\n"
             f"On a break: {format_duration(totals['break'])}\n"
@@ -1865,8 +1865,8 @@ def main():
         notice.withdraw()
         try:
             messagebox.showinfo(
-                "ScreenBreak is already running",
-                "ScreenBreak is already running.\n\n"
+                "ScreenPrecise is already running",
+                "ScreenPrecise is already running.\n\n"
                 "Check the taskbar or the minimized window —\n"
                 "only one copy can run at a time.",
                 parent=notice)
@@ -1949,7 +1949,7 @@ def main():
     }
 
     root = tk.Tk()
-    root.title("ScreenBreak")
+    root.title("ScreenPrecise")
     # v2.5: taller again, for the progress bars, the Today summary
     # and the View report button.
     # v2.16: wider so all five buttons fit in one row (they used to
@@ -1966,7 +1966,7 @@ def main():
             pass
     root.configure(bg="#F4F7FB")
 
-    title = tk.Label(root, text="ScreenBreak", font=("Segoe UI", 23, "bold"),
+    title = tk.Label(root, text="ScreenPrecise", font=("Segoe UI", 23, "bold"),
                      fg="#172B4D", bg="#F4F7FB")
     title.pack(pady=(12, 2))
     subtitle = tk.Label(root, text="Counts your screen time with the camera\nand reminds you to take a break.",
@@ -2020,7 +2020,7 @@ def main():
     bar_info = tk.Label(root, text="Hover over a coloured bar to see how long it lasted \u2014 click it to keep it shown.",
                         font=("Segoe UI", 9), fg="#287D55", bg="#F4F7FB", wraplength=430, justify="center")
     bar_info.pack(pady=(0, 2))
-    hint = tk.Label(root, text="ScreenBreak runs quietly while this window is open.",
+    hint = tk.Label(root, text="ScreenPrecise runs quietly while this window is open.",
                     font=("Segoe UI", 9), fg="#62748A", bg="#F4F7FB", wraplength=380)
     hint.pack(pady=8)
 
@@ -2114,7 +2114,7 @@ def main():
             max_num_faces=1, refine_landmarks=True,
             min_detection_confidence=0.55, min_tracking_confidence=0.55)
     except Exception as exc:
-        print(f"ScreenBreak: could not start face detection: {exc}", file=sys.stderr)
+        print(f"ScreenPrecise: could not start face detection: {exc}", file=sys.stderr)
         traceback.print_exc()
         face_mesh = None
 
@@ -2435,7 +2435,7 @@ def main():
         win = tk.Toplevel(root)
         state["camera_window"] = win
         state["camera_visible"] = True
-        win.title("ScreenBreak Camera")
+        win.title("ScreenPrecise Camera")
         win.geometry("680x420")
         fit_window(win, 680, 420)
         win.configure(bg="#172B4D")
@@ -2443,7 +2443,7 @@ def main():
                            bg="#172B4D", fg="white",
                            font=("Segoe UI", 12))
         preview.pack(fill="both", expand=True, padx=8, pady=8)
-        tk.Label(win, text="Closing this window only hides the preview. ScreenBreak keeps running.",
+        tk.Label(win, text="Closing this window only hides the preview. ScreenPrecise keeps running.",
                  bg="#172B4D", fg="#DCE7F5",
                  font=("Segoe UI", 9)).pack(pady=(0, 8))
         state["camera_preview_label"] = preview
@@ -2512,7 +2512,7 @@ def main():
         plain = build_report_text(end_date_str, use_settings, totals, day)
         attachments = []
         if n_days == 1:
-            subject = f"ScreenBreak daily report \u2014 {name} \u2014 {end_date_str}"
+            subject = f"ScreenPrecise daily report \u2014 {name} \u2014 {end_date_str}"
             return subject, email_html, plain, attachments
         dates = [(end_day - timedelta(days=i)).strftime("%Y-%m-%d")
                  for i in range(n_days - 1, -1, -1)]
@@ -2527,7 +2527,7 @@ def main():
                     size += len(day_html)
         period_html = build_period_report_html(dates, per_day, use_settings)
         period_plain = build_period_report_text(dates, per_day, use_settings)
-        subject = (f"ScreenBreak {report_period_name(n_days)} report \u2014 {name} \u2014 "
+        subject = (f"ScreenPrecise {report_period_name(n_days)} report \u2014 {name} \u2014 "
                    f"{dates[0]} to {dates[-1]}")
         # v2.18: the multi-day email used to leave the <style> out
         # entirely, so Gmail showed the report unstyled. Include it.
@@ -2929,7 +2929,7 @@ def main():
                     log_error(f"could not open report {date_text}: {exc}")
                     messagebox.showerror("Couldn't open report", "The report was saved, but your browser couldn't open it.", parent=win)
             else:
-                messagebox.showerror("Couldn't open report", "ScreenBreak couldn't create that report.", parent=win)
+                messagebox.showerror("Couldn't open report", "ScreenPrecise couldn't create that report.", parent=win)
 
         search_var.trace_add("write", refresh_list)
         report_list.bind("<Double-Button-1>", lambda _event: open_selected())
@@ -2956,9 +2956,9 @@ def main():
             state["welcome_window"] = None
         win = tk.Toplevel(root)
         state["welcome_window"] = win
-        win.title("How ScreenBreak works")
+        win.title("How ScreenPrecise works")
         win.configure(bg="#F4F7FB")
-        tk.Label(win, text="How ScreenBreak works", font=("Segoe UI", 20, "bold"),
+        tk.Label(win, text="How ScreenPrecise works", font=("Segoe UI", 20, "bold"),
                  fg="#172B4D", bg="#F4F7FB").pack(pady=(22, 6))
         points = [
             ("1. It watches with your camera.",
@@ -2982,7 +2982,7 @@ def main():
                  font=("Segoe UI", 11), fg="#52657A", bg="#F4F7FB",
                  wraplength=410, justify="left").pack(fill="x", padx=24, pady=(10, 4))
         show_every_var = tk.BooleanVar(value=False)
-        tk.Checkbutton(win, text="Show this every time I open ScreenBreak",
+        tk.Checkbutton(win, text="Show this every time I open ScreenPrecise",
                        variable=show_every_var, bg="#F4F7FB", fg="#172B4D",
                        font=("Segoe UI", 10), anchor="w").pack(fill="x", padx=24, pady=(2, 6))
 
@@ -3014,7 +3014,7 @@ def main():
             state["settings_window"] = None
         win = tk.Toplevel(root)
         state["settings_window"] = win
-        win.title("ScreenBreak settings")
+        win.title("ScreenPrecise settings")
         # v2.5: tabbed Settings — Break rules, Auto-start, Email report.
         # v2.16: the window fits the screen, and the whole thing
         # scrolls, so the Save/Cancel buttons are always reachable
@@ -3148,7 +3148,7 @@ def main():
                  fg="#172B4D", bg="#F4F7FB").pack(pady=(14, 6), anchor="w", padx=16)
         autostart_var = tk.BooleanVar(value=get_autostart_enabled())
         autostart_check = tk.Checkbutton(
-            start_tab, text="Start ScreenBreak when I sign in to Windows",
+            start_tab, text="Start ScreenPrecise when I sign in to Windows",
             variable=autostart_var, bg="#F4F7FB", fg="#172B4D",
             font=("Segoe UI", 11), anchor="w", wraplength=420, justify="left")
         autostart_check.pack(fill="x", padx=16, pady=(0, 8))
@@ -3201,7 +3201,7 @@ def main():
             if not is_valid_email(trial["report_email"]):
                 return None, "Enter a valid email to send the report to."
             if not trial["report_cloud_url"].startswith("https://script.google.com/") or not trial["report_cloud_token"]:
-                return None, "The one-time email service is not connected on this copy of ScreenBreak."
+                return None, "The one-time email service is not connected on this copy of ScreenPrecise."
             return trial, None
 
         def _restore_send_btn():
@@ -3800,8 +3800,8 @@ def main():
             # as proof that the user is away. A real frame with no face
             # detected is handled below and does count as away.
             state["look_confirm"] = 0.0
-            status.config(text="Face detection couldn't start — please close and reopen ScreenBreak.", fg="#B42318")
-            hint.config(text="Face detection could not start. Close and reopen ScreenBreak.")
+            status.config(text="Face detection couldn't start — please close and reopen ScreenPrecise.", fg="#B42318")
+            hint.config(text="Face detection could not start. Close and reopen ScreenPrecise.")
             refresh_labels()
             if now_mono - state["last_save"] >= SAVE_EVERY_SECONDS:
                 save_data(state)
@@ -3867,7 +3867,7 @@ def main():
             except Exception as exc:
                 # A failed inference is unknown, not proof of looking away.
                 # Pause this tick's away/reset logic; the next frame retries.
-                print(f"ScreenBreak: face detection error: {exc}", file=sys.stderr)
+                print(f"ScreenPrecise: face detection error: {exc}", file=sys.stderr)
                 state["camera_available"] = False
                 state["looking"] = False
                 state["face_detected"] = False
@@ -3895,7 +3895,7 @@ def main():
                         preview.configure(image=photo, text="")
                         state["camera_image"] = photo
             except Exception as exc:
-                print(f"ScreenBreak: preview error: {exc}", file=sys.stderr)
+                print(f"ScreenPrecise: preview error: {exc}", file=sys.stderr)
                 try:
                     close_camera_preview()
                 except Exception:

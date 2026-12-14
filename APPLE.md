@@ -1,6 +1,6 @@
 # ScreenPrecise for iPhone and Mac
 
-ScreenPrecise is a free native SwiftUI app for iOS 17+ and macOS 14+. Both targets keep the existing bundle identifier `com.screenprecise.app`. All features are available without an account or purchase. Report history is unlimited and stored locally. The existing Windows application and installer are kept separate and unchanged.
+ScreenPrecise is a free native SwiftUI app for iOS 17+ and macOS 14+. Both targets keep the existing bundle identifier `com.screenprecise.app`. All features are available without an account or purchase. Report history is unlimited and stored locally. Windows timer, camera, reporting, email, data paths, and startup behavior remain intact; this task updates only user-facing product branding and installer/artifact labels while retaining legacy compatibility identifiers.
 
 ## Features
 
@@ -10,13 +10,13 @@ ScreenPrecise is a free native SwiftUI app for iOS 17+ and macOS 14+. Both targe
 - Daily reports include green screen time, red short-away periods, blue completed-break intervals, and gray unknown intervals. The report history can be searched, opened by day, and exported as HTML to a user-selected location.
 - Camera preview, first-run tutorial, reset confirmation, and clear permission/unavailable status are included.
 - On Mac, the App Sandbox camera entitlement and camera usage description are configured. Login at sign-in is optional through `SMAppService`.
-- The privacy manifest declares local UserDefaults use; camera frames are processed on device and are not saved or uploaded.
+- The privacy manifest declares local UserDefaults use and system uptime for timer/sleep-gap accounting; camera frames are processed on device and are not saved or uploaded.
 
 ## Data and platform behavior
 
 - Settings and active-session checkpoints keep their existing UserDefaults keys. Existing daily report data under the `dailyReports` UserDefaults key is migrated to an atomically written JSON file in the app's Application Support directory. The legacy value is removed only after successful migration. An unreadable saved file is left untouched and shown as an error rather than overwritten.
 - iOS stops camera capture when the app leaves the foreground. The suspended interval is not treated as camera-confirmed focus or away time; it is recorded as untracked when the app resumes. Continuous background camera monitoring is not supported.
-- macOS can continue running while minimized if the process and camera remain available. System sleep stops capture; elapsed gaps are treated as unknown when the app resumes or relaunches. Login-item approval and real camera disconnect/recovery still need device testing.
+- macOS can continue running while minimized if the process and camera remain available. System sleep stops capture. On wake or relaunch, elapsed wall time is compared with system uptime: corroborated sleep is recorded as away/rest time, while other gaps remain untracked. Login-item approval and real camera disconnect/recovery still need device testing.
 - Windows uses a MediaPipe face/iris classifier. Apple uses Vision face pose, position, and eye/pupil landmarks. The algorithms differ and need calibration on real iPhone and Mac cameras.
 
 ## Build and test

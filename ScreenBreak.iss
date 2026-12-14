@@ -1,6 +1,6 @@
-#define MyAppName "ScreenBreak"
+#define MyAppName "ScreenPrecise"
 #define MyAppVersion "2.32"
-#define MyAppPublisher "ScreenBreak"
+#define MyAppPublisher "ScreenPrecise"
 #define MyAppExeName "ScreenBreak.exe"
 
 [Setup]
@@ -9,10 +9,10 @@ AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppPublisher={#MyAppPublisher}
 DefaultDirName={localappdata}\Programs\ScreenBreak
-DefaultGroupName=ScreenBreak
+DefaultGroupName=ScreenPrecise
 UninstallDisplayIcon={app}\{#MyAppExeName}
 OutputDir=dist-installer
-OutputBaseFilename=ScreenBreak-Setup
+OutputBaseFilename=ScreenPrecise-Setup
 ArchitecturesInstallIn64BitMode=x64
 PrivilegesRequired=lowest
 Compression=lzma2
@@ -23,8 +23,8 @@ WizardStyle=modern
 Source: "dist\ScreenBreak\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
 
 [Icons]
-Name: "{group}\ScreenBreak"; Filename: "{app}\{#MyAppExeName}"
-Name: "{autodesktop}\ScreenBreak"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
+Name: "{group}\ScreenPrecise"; Filename: "{app}\{#MyAppExeName}"
+Name: "{autodesktop}\ScreenPrecise"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Additional shortcuts:"
@@ -33,4 +33,4 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription:
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "ScreenBreak"; ValueData: """{app}\{#MyAppExeName}"""; Flags: uninsdeletevalue
 
 [Run]
-Filename: "{app}\{#MyAppExeName}"; Description: "Launch ScreenBreak"; Flags: postinstall nowait skipifsilent
+Filename: "{app}\{#MyAppExeName}"; Description: "Launch ScreenPrecise"; Flags: postinstall nowait skipifsilent

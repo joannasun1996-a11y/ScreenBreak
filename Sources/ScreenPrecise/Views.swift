@@ -122,6 +122,13 @@ struct MainView: View {
             } else if model.phase == .focusing {
                 Label("Keep ScreenPrecise open and the camera available for attention tracking.", systemImage: "camera")
                     .font(.subheadline).multilineTextAlignment(.center).padding(.horizontal)
+                if model.isRunning && (!model.cameraEnabled || model.camera.freshLooking() == nil) {
+                    Label(model.cameraEnabled
+                          ? "Focus timing is paused while camera frames are unavailable; this interval is not tracked."
+                          : "Focus timing is paused because camera tracking is off.",
+                          systemImage: "pause.circle")
+                        .font(.caption).foregroundStyle(.orange).multilineTextAlignment(.center).padding(.horizontal)
+                }
             } else {
                 Text("Start a focus session when you are ready.").foregroundStyle(.secondary)
             }
@@ -229,7 +236,8 @@ struct ReportsView: View {
                         HStack {
                             Text(report.day).font(.headline)
                             Spacer()
-                            Text("\(report.breaksCompleted) breaks").font(.caption).foregroundStyle(.secondary)
+                            Text("\(report.breaksCompleted) breaks · \(report.strikes) peeks")
+                                .font(.caption).foregroundStyle(.secondary)
                         }
                         ActivityBar(report: report, breakThreshold: model.breakDurationSeconds).frame(height: 16)
                         HStack(spacing: 10) {
@@ -278,7 +286,7 @@ struct ReportsView: View {
         guard !reports.isEmpty else { model.message = "There is no report data to export yet."; return }
         guard let html = model.htmlReport(reports: reports) else { return }
         exportDocument = ReportHTMLDocument(html: html)
-        exportFilename = filename
+        exportFilename = ReportExportFilename.safeBasename(filename)
         showingExporter = true
     }
 }
@@ -327,6 +335,8 @@ struct ReportDetailView: View {
                 VStack(alignment: .leading, spacing: 18) {
                     Text("\(reportName.isEmpty ? "ScreenPrecise" : reportName) · \(report.day)")
                         .font(.title2.bold())
+                    Text("\(report.breaksCompleted) breaks completed · \(report.strikes) peeks during breaks")
+                        .font(.subheadline).foregroundStyle(.secondary)
                     Text("Hourly timeline · swipe or scroll sideways to review the day. Green = screen, red = short away, blue = full break, gray = not tracked.")
                         .font(.subheadline).foregroundStyle(.secondary)
                     ReportHourlyTimeline(segments: segments)
@@ -359,7 +369,8 @@ struct ReportDetailView: View {
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
         .fileExporter(isPresented: $showingExporter, document: exportDocument,
-                      contentType: .html, defaultFilename: "ScreenPrecise-report-\(report.day)") { result in
+                      contentType: .html,
+                      defaultFilename: ReportExportFilename.safeBasename("ScreenPrecise-report-\(report.day)")) { result in
             if case .failure(let error) = result { exportError = error.localizedDescription }
         }
         .alert("Could not export report", isPresented: Binding(get: { exportError != nil }, set: { if !$0 { exportError = nil } })) {
@@ -404,14 +415,17 @@ struct ReportHourlyTimeline: View {
     }
 
     private func hourPage(_ hour: Date, index: Int, width: CGFloat) -> some View {
-        let end = Calendar.current.date(byAdding: .hour, value: 1, to: hour) ?? hour.addingTimeInterval(3600)
+        let calendar = Calendar.current
+        let end = calendar.date(byAdding: .hour, value: 1, to: hour) ?? hour.addingTimeInterval(3600)
+        let halfHour = calendar.date(byAdding: .minute, value: 30, to: hour) ?? hour.addingTimeInterval(1800)
+        let hourDuration = max(1, end.timeIntervalSince(hour))
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text(hour.formatted(date: .omitted, time: .shortened)).font(.headline)
                 Spacer()
                 Text("Hour \(index + 1) of \(hours.count)").font(.caption).foregroundStyle(.secondary)
             }
-            HStack { Text("\(hour.formatted(date: .omitted, time: .shortened))"); Spacer(); Text("\(hour.addingTimeInterval(1800).formatted(date: .omitted, time: .shortened))"); Spacer(); Text("\(end.formatted(date: .omitted, time: .shortened))") }
+            HStack { Text("\(hour.formatted(date: .omitted, time: .shortened))"); Spacer(); Text("\(halfHour.formatted(date: .omitted, time: .shortened))"); Spacer(); Text("\(end.formatted(date: .omitted, time: .shortened))") }
                 .font(.caption2).foregroundStyle(.secondary)
             GeometryReader { geometry in
                 ZStack(alignment: .leading) {
@@ -421,8 +435,8 @@ struct ReportHourlyTimeline: View {
                         let clippedStart = max(segment.startedAt, hour)
                         let clippedEnd = min(segment.endedAt, end)
                         if clippedEnd > clippedStart {
-                            let left = geometry.size.width * CGFloat(clippedStart.timeIntervalSince(hour) / 3600)
-                            let width = max(2, geometry.size.width * CGFloat(clippedEnd.timeIntervalSince(clippedStart) / 3600))
+                            let left = geometry.size.width * CGFloat(clippedStart.timeIntervalSince(hour) / hourDuration)
+                            let width = max(2, geometry.size.width * CGFloat(clippedEnd.timeIntervalSince(clippedStart) / hourDuration))
                             Rectangle().fill(colors[segment.kind] ?? .gray)
                                 .frame(width: width, height: 32).offset(x: left)
                                 .accessibilityLabel("\(segment.kind.title), \(DurationText.string(clippedEnd.timeIntervalSince(clippedStart)))")

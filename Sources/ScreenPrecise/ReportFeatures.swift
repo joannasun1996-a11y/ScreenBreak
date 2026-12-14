@@ -94,6 +94,22 @@ public enum DailyReportSearch {
     }
 }
 
+public enum ReportExportFilename {
+    /// Keep file-export defaults as a single portable basename even when an
+    /// old imported report has malformed date text.
+    public static func safeBasename(_ value: String) -> String {
+        let characters = value.unicodeScalars.map { scalar -> Character in
+            if CharacterSet.alphanumerics.contains(scalar) || scalar == "-" || scalar == "_" {
+                return Character(scalar)
+            }
+            return "-"
+        }
+        let collapsed = String(characters).replacingOccurrences(of: "--+", with: "-", options: .regularExpression)
+        let safe = collapsed.trimmingCharacters(in: CharacterSet(charactersIn: "-_"))
+        return safe.isEmpty ? "ScreenPrecise-report" : safe
+    }
+}
+
 /// Builds safe, self-contained HTML reports for export to a user-selected location.
 public enum HTMLReportRenderer {
     public static func escape(_ text: String) -> String {
@@ -128,8 +144,9 @@ public enum HTMLReportRenderer {
             "<li><b>\(escape(segment.kind.title))</b> · \(escape(segment.startedAt.formatted(date: .omitted, time: .shortened)))–\(escape(segment.endedAt.formatted(date: .omitted, time: .shortened))) · \(escape(DurationText.string(segment.duration)))</li>"
         }.joined()
         let breaks = report.breaksCompleted
+        let strikes = report.strikes
         return """
-        <article><h2>\(dateText)</h2><p class="metrics">\(totalText)<span class="metric">Completed breaks: \(breaks)</span></p><div class="hours" aria-label="Hourly activity timeline">\(hourPages)</div><h3>Activity details</h3><ul>\(segmentRows.isEmpty ? "<li>No activity was recorded.</li>" : segmentRows)</ul></article>
+        <article><h2>\(dateText)</h2><p class="metrics">\(totalText)<span class="metric">Completed breaks: \(breaks)</span><span class="metric">Peeks during breaks: \(strikes)</span></p><div class="hours" aria-label="Hourly activity timeline">\(hourPages)</div><h3>Activity details</h3><ul>\(segmentRows.isEmpty ? "<li>No activity was recorded.</li>" : segmentRows)</ul></article>
         """
     }
 
@@ -146,17 +163,21 @@ public enum HTMLReportRenderer {
         let colors: [ActivityKind: String] = [.screen: "#2e9e5b", .away: "#d64541", .breakTime: "#2f7ed8", .untracked: "#9aa5b1"]
         let formatter = DateFormatter(); formatter.dateFormat = "h:mm a"; formatter.locale = .current; formatter.timeZone = calendar.timeZone
         while cursor <= lastHour && pages.count < 48 {
-            let end = cursor.addingTimeInterval(3600)
+            let end = calendar.date(byAdding: .hour, value: 1, to: cursor)
+                ?? cursor.addingTimeInterval(3600)
+            let hourDuration = max(1, end.timeIntervalSince(cursor))
             let bars = daySegments.compactMap { segment -> String? in
                 let start = max(segment.startedAt, cursor), finish = min(segment.endedAt, end)
                 guard finish > start else { return nil }
-                let left = max(0, min(100, start.timeIntervalSince(cursor) / 36))
-                let width = max(0, min(100 - left, finish.timeIntervalSince(start) / 36))
+                let left = max(0, min(100, start.timeIntervalSince(cursor) / hourDuration * 100))
+                let width = max(0, min(100 - left, finish.timeIntervalSince(start) / hourDuration * 100))
                 let label = "\(segment.kind.title), \(formatter.string(from: start)) to \(formatter.string(from: finish)), \(DurationText.string(finish.timeIntervalSince(start)))"
                 return "<span class=\"bar\" role=\"img\" aria-label=\"\(escape(label))\" title=\"\(escape(label))\" style=\"left:\(left)%;width:\(width)%;background:\(colors[segment.kind] ?? "#9aa5b1")\"></span>"
             }.joined()
             let label = escape(formatter.string(from: cursor))
-            let half = escape(formatter.string(from: cursor.addingTimeInterval(1800)))
+            let halfTime = calendar.date(byAdding: .minute, value: 30, to: cursor)
+                ?? cursor.addingTimeInterval(1800)
+            let half = escape(formatter.string(from: halfTime))
             pages.append("<section class=\"hour\"><b>\(label)</b><span class=\"half\">\(half)</span><div class=\"track\">\(bars)</div></section>")
             cursor = end
         }
